@@ -364,7 +364,7 @@ function htmlNota(v) {
   return `<div class="nota">
     <div style="text-align:center"><b style="font-size:16px">ZAPATERÍA</b><br>Nota #${v.id}<br>${fFecha(v.fecha)}</div><hr>
     ${v.cliente ? `Cliente: ${esc(v.cliente)}<br>` : ''}
-    <table>${v.items.map((i) => `<tr><td>${i.cantidad} ${esc(i.descripcion)}${i.talla ? ' #' + esc(i.talla) : ''}</td><td style="text-align:right">${$m(i.importe)}</td></tr>`).join('')}</table><hr>
+    <table>${v.items.map((i) => `<tr><td>${i.cantidad} ${esc(i.descripcion)}${i.talla ? ' talla ' + esc(i.talla) : ''}</td><td style="text-align:right">${$m(i.importe)}</td></tr>`).join('')}</table><hr>
     ${v.descuento > 0 ? `Subtotal: ${$m(v.subtotal)}<br>Descuento: -${$m(v.descuento)}<br>` : ''}
     <b>TOTAL: ${$m(v.total)}</b><br>
     ${v.tipo === 'contado' ? `Pagado (${METODOS[v.metodo]})` : `Crédito · Enganche: ${$m(v.pago_inicial)}<br>Resta de esta compra: ${$m(v.total - v.pago_inicial)}${v.saldo_cliente != null ? `<br>Saldo total del cliente: ${$m(v.saldo_cliente)}` : ''}`}
@@ -505,7 +505,7 @@ rutas.cliente = async (id) => {
       ${c.movimientos.map((m) => m.clase === 'cargo' ? `
         <tr class="${m.cancelado ? 'cancelado' : ''}">
           <td>${fFecha(m.fecha)}</td>
-          <td>${m.tipo === 'adeudo' ? '📒 ' + esc(m.notas) : `🛒 Compra #${m.id}: ${m.items.map((i) => esc(i.descripcion) + (i.talla ? ' #' + esc(i.talla) : '') + (i.cantidad > 1 ? ' x' + i.cantidad : '')).join(', ')}`}
+          <td>${m.tipo === 'adeudo' ? '📒 ' + esc(m.notas) : `🛒 Compra #${m.id}: ${m.items.map((i) => esc(i.descripcion) + (i.talla ? ' talla ' + esc(i.talla) : '') + (i.cantidad > 1 ? ' x' + i.cantidad : '')).join(', ')}`}
             ${m.pago_inicial > 0 ? `<div class="chico suave">Total ${$m(m.total)} − enganche ${$m(m.pago_inicial)}</div>` : ''}</td>
           <td class="num">${$m(m.total - m.pago_inicial)}</td><td></td><td class="num">${m.cancelado ? '' : $m(m.saldo)}</td>
           <td class="no-imprimir">${m.tipo !== 'adeudo' ? `<button class="chico" data-venta="${m.id}">Ver</button>` : !m.cancelado ? `<button class="chico peligro" data-canc-adeudo="${m.id}">Cancelar</button>` : ''}</td>
@@ -780,7 +780,7 @@ rutas.corte = async (fechaParam) => {
     <div class="cols">
       <div class="panel"><h2>Ventas (${c.ventas.length})</h2>
         ${c.ventas.length ? `<table><tbody>${c.ventas.map((v) => `<tr class="clic ${v.cancelada ? 'cancelado' : ''}" data-v="${v.id}">
-          <td>${v.fecha.slice(11, 16)}</td><td>${v.tipo === 'credito' ? '📒 ' + esc(v.cliente) : '💵'} <span class="chico">${v.items.map((i) => esc(i.descripcion) + (i.talla ? ' #' + esc(i.talla) : '')).join(', ')}</span></td>
+          <td>${v.fecha.slice(11, 16)}</td><td>${v.tipo === 'credito' ? '📒 ' + esc(v.cliente) : '💵'} <span class="chico">${v.items.map((i) => esc(i.descripcion) + (i.talla ? ' talla ' + esc(i.talla) : '')).join(', ')}</span></td>
           <td class="num">${$m(v.total)}</td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Sin ventas.</div>'}
       </div>
       <div>
