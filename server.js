@@ -240,7 +240,16 @@ app.get('/api/inicio', h(() => {
   const piezas = db.prepare(`
     SELECT COALESCE(SUM(v.existencia),0) n FROM variantes v JOIN productos p ON p.id=v.producto_id WHERE p.activo=1
   `).get().n;
-  return { hoy: { ...hoy, abonos: abonosHoy }, cartera, agotados: bajos, piezas };
+  const caja = db.prepare(`SELECT fondo, contado, abierta, abrio, cerrada, cerro FROM cajas WHERE fecha=date('now','localtime')`).get() || null;
+  // Días recientes con movimiento o caja abierta que no se cerraron
+  const sinCerrar = db.prepare(`
+    SELECT d FROM (
+      SELECT DISTINCT date(fecha) d FROM ventas WHERE cancelada=0 AND tipo IN ('contado','credito')
+        AND date(fecha) >= date('now','localtime','-7 day') AND date(fecha) < date('now','localtime')
+      UNION SELECT fecha FROM cajas WHERE fecha >= date('now','localtime','-7 day') AND fecha < date('now','localtime')
+    ) WHERE d NOT IN (SELECT fecha FROM cajas WHERE contado IS NOT NULL) ORDER BY d DESC
+  `).all().map((r) => r.d);
+  return { hoy: { ...hoy, abonos: abonosHoy }, cartera, agotados: bajos, piezas, caja, sinCerrar };
 }));
 
 // =====================================================================
@@ -674,7 +683,7 @@ app.get('/api/corte', h((req) => {
   for (const g of Object.values(entradas)) for (const m of METODOS) g[m] = r2(g[m]);
   for (const m of METODOS) totalPorMetodo[m] = r2(totalPorMetodo[m]);
 
-  const caja = db.prepare('SELECT fondo, contado, usuario FROM cajas WHERE fecha=?').get(fecha) || { fondo: 0, contado: null, usuario: null };
+  const caja = db.prepare('SELECT fondo, contado, usuario, abierta, abrio, cerrada, cerro FROM cajas WHERE fecha=?').get(fecha) || { fondo: 0, contado: null, usuario: null };
   const efectivoMovs = r2(totalPorMetodo.efectivo - totalGastos);
   const esperado = r2(caja.fondo + efectivoMovs);
 
@@ -686,6 +695,8 @@ app.get('/api/corte', h((req) => {
       esperado,
       diferencia: caja.contado === null ? null : r2(caja.contado - esperado),
       usuario: caja.usuario,
+      abierta: caja.abierta || null, abrio: caja.abrio || null,
+      cerrada: caja.cerrada || null, cerro: caja.cerro || null,
     },
     resumen: {
       venta_contado: r2(ventaContado),
@@ -719,6 +730,14 @@ app.post('/api/corte/caja', h((req) => {
     INSERT INTO cajas (fecha, fondo, contado) VALUES (?,?,?)
     ON CONFLICT(fecha) DO UPDATE SET fondo=excluded.fondo, contado=excluded.contado, actualizado=datetime('now','localtime')
   `).run(fecha, fondo, contado);
+  const quien = req.usuario ? req.usuario.nombre : null;
+  if ('fondo' in req.body) {
+    db.prepare(`UPDATE cajas SET abierta=COALESCE(abierta, datetime('now','localtime')), abrio=COALESCE(abrio, ?) WHERE fecha=?`).run(quien, fecha);
+  }
+  if ('contado' in req.body) {
+    db.prepare(`UPDATE cajas SET cerrada=CASE WHEN contado IS NULL THEN NULL ELSE datetime('now','localtime') END,
+                                 cerro=CASE WHEN contado IS NULL THEN NULL ELSE ? END WHERE fecha=?`).run(quien, fecha);
+  }
   return { fecha, fondo, contado };
 }));
 

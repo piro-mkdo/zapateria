@@ -13,6 +13,12 @@ curl -fsSL https://raw.githubusercontent.com/piro-mkdo/zapateria/main/instalar.s
 
 El mismo comando sirve para instalar la primera vez y para actualizar.
 
+## Caja del día
+- Al entrar, si la caja de hoy no está abierta, el sistema pregunta con cuánto efectivo abren (fondo).
+- Al terminar el día: **Inicio → Cerrar caja (corte)**, cuentan el efectivo y el sistema dice si cuadra, sobra o falta.
+- Si un día no se cerró la caja, Inicio lo avisa.
+- Apoyo no ve los totales de venta ni cuánto debería haber hasta que cierra la caja (conteo a ciegas).
+
 ## Usuarios
 - Al abrir el sistema se elige quién atiende (Martín, Claudia o Apoyo) y se escribe su NIP de 4 números. La primera vez, cada quien crea el suyo.
 - **Encargados** pueden todo. **Apoyo** puede vender, fiar, cobrar abonos, registrar gastos y entradas de mercancía, y capturar el fondo y el conteo de caja; no puede cancelar, bajar precios, dar descuentos, editar modelos, ajustar inventario ni ver reportes, respaldos o usuarios.

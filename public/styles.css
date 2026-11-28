@@ -162,3 +162,5 @@ body.apoyo .solo-enc { display: none !important; }
 .form-nip input { font-size: 30px; text-align: center; letter-spacing: 12px; padding: 10px; }
 .menu .usuario { margin-top: auto; }
 .menu .usuario + .reloj { margin-top: 0; }
+.caja-estado { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; }
+.aviso-caja { border-color: #e0b44a; background: #fff8e6; }

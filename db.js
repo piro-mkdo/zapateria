@@ -163,6 +163,15 @@ const migraciones = [
   CREATE TRIGGER tr_cajas_ins AFTER INSERT ON cajas BEGIN UPDATE cajas SET usuario = usuario_actual() WHERE fecha = NEW.fecha; END;
   CREATE TRIGGER tr_cajas_upd AFTER UPDATE OF fondo, contado ON cajas BEGIN UPDATE cajas SET usuario = usuario_actual() WHERE fecha = NEW.fecha; END;
   `,
+  // v4: apertura y cierre de caja (quién y a qué hora)
+  `
+  ALTER TABLE cajas ADD COLUMN abierta TEXT;
+  ALTER TABLE cajas ADD COLUMN abrio TEXT;
+  ALTER TABLE cajas ADD COLUMN cerrada TEXT;
+  ALTER TABLE cajas ADD COLUMN cerro TEXT;
+  UPDATE cajas SET abierta = actualizado, abrio = usuario;
+  UPDATE cajas SET cerrada = actualizado, cerro = usuario WHERE contado IS NOT NULL;
+  `,
 ];
 
 function migrar() {

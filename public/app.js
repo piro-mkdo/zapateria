@@ -142,18 +142,28 @@ function buscadorClientes(contenedor, alElegir) {
 // =====================================================================
 rutas.inicio = async () => {
   const [d, deudores] = await Promise.all([GET('/api/inicio'), GET('/api/clientes?deudores=1')]);
+  const cj = d.caja;
+  const estadoCaja = !cj || !cj.abierta
+    ? `<div class="panel caja-estado aviso-caja"><div><b>🔓 La caja de hoy no se ha abierto</b><div class="chico suave">Indiquen con cuánto efectivo empiezan el día.</div></div><button class="prim" data-abrir>Abrir caja</button></div>`
+    : cj.contado === null
+      ? `<div class="panel caja-estado"><div><b>🟢 Caja abierta</b> por ${esc(cj.abrio || '—')} a las ${cj.abierta.slice(11, 16)} con ${$m(cj.fondo)}</div><button class="prim" data-cerrar-caja>🔒 Cerrar caja (corte)</button></div>`
+      : `<div class="panel caja-estado"><div><b>🔒 Caja cerrada</b> por ${esc(cj.cerro || '—')} a las ${(cj.cerrada || '').slice(11, 16)}</div><a class="btn" href="#/corte">Ver corte</a></div>`;
   app.innerHTML = `
-    <h1>Buen día 👋</h1>
+    <h1>Hola, ${esc(USR?.nombre || '')} 👋</h1>
+    ${d.sinCerrar.map((f) => `<div class="panel caja-estado aviso-caja"><div>⚠️ <b>El ${DIAS[new Date(f + 'T12:00').getDay()]} ${fFecha(f, false)} no se cerró la caja.</b> <span class="chico suave">Capturen lo que contaron ese día.</span></div><a class="btn" href="#/corte/${f}">Ir a ese corte</a></div>`).join('')}
+    ${estadoCaja}
     <div class="fila" style="margin-bottom:16px">
       <a class="btn prim" href="#/vender" style="padding:12px 20px;font-size:16px">🛒 Nueva venta</a>
       <button data-abono style="padding:12px 20px;font-size:16px">💰 Registrar abono</button>
       <a class="btn" href="#/corte" style="padding:12px 20px;font-size:16px">💵 Corte del día</a>
     </div>
-    <div class="tarjetas">
+    <div class="tarjetas solo-enc">
       <div class="tarjeta"><div class="etq">Vendido hoy (contado)</div><div class="num">${$m(d.hoy.contado)}</div></div>
       <div class="tarjeta"><div class="etq">Vendido hoy (fiado)</div><div class="num">${$m(d.hoy.credito)}</div></div>
       <div class="tarjeta"><div class="etq">Abonos de hoy</div><div class="num verde-t">${$m(d.hoy.abonos)}</div></div>
       <div class="tarjeta clic" data-ir="#/clientes?deudores"><div class="etq">Por cobrar (${d.cartera.deudores} clientes)</div><div class="num rojo">${$m(d.cartera.total)}</div></div>
+    </div>
+    <div class="tarjetas">
       <div class="tarjeta clic" data-ir="#/inventario"><div class="etq">Pares en inventario</div><div class="num">${d.piezas}</div>
         ${d.agotados ? `<div class="chico rojo">${d.agotados} tallas agotadas</div>` : ''}</div>
     </div>
@@ -163,6 +173,8 @@ rutas.inicio = async () => {
         ${deudores.slice(0, 8).map((c) => filaDeudor(c)).join('')}</tbody></table>` : '<div class="vacio">Nadie debe nada 🎉</div>'}
     </div>`;
   $$('[data-ir]').forEach((el) => el.onclick = () => location.hash = el.dataset.ir);
+  $('[data-abrir]')?.addEventListener('click', () => abrirCaja(() => rutas.inicio()));
+  $('[data-cerrar-caja]')?.addEventListener('click', () => cerrarCaja(isoDia(), () => { location.hash = '#/corte'; }));
   $$('tr[data-cliente]').forEach((tr) => tr.onclick = () => location.hash = '#/cliente/' + tr.dataset.cliente);
   $('[data-abono]').onclick = () => {
     const caja = abrirModal('<h2>Registrar abono</h2><p class="suave">¿Quién va a abonar?</p><div data-bc></div><div class="fila fin" style="margin-top:14px"><button data-cerrar>Cancelar</button></div>');
@@ -764,25 +776,28 @@ rutas.corte = async (fechaParam) => {
   const c = await GET('/api/corte?fecha=' + fecha);
   const R = c.resumen;
   const K = c.caja;
+  const ciego = !USR?.encargado && K.contado === null;
   const fila = (etq, g) => `<tr><td>${etq}</td>${Object.keys(METODOS).map((m) => `<td class="num">${$m(g[m])}</td>`).join('')}<td class="num"><b>${$m(Object.values(g).reduce((s, x) => s + x, 0))}</b></td></tr>`;
   app.innerHTML = `
     <div class="entre"><h1>Corte del día</h1>
       <div class="fila no-imprimir"><input type="date" id="fecha" value="${fecha}" max="${isoDia()}"><button id="imprimir">🖨️ Imprimir corte</button></div></div>
-    <p class="suave" style="margin-top:-10px">${DIAS[new Date(fecha + 'T12:00').getDay()]} ${fFecha(fecha, false)}</p>
-    <div class="tarjetas">
+    <p class="suave" style="margin-top:-10px">${DIAS[new Date(fecha + 'T12:00').getDay()]} ${fFecha(fecha, false)}
+      ${K.abierta ? ` · abrió ${esc(K.abrio || '—')} a las ${K.abierta.slice(11, 16)}` : ' · <b class="rojo">la caja no se abrió</b>'}${K.cerrada ? ` · cerró ${esc(K.cerro || '—')} a las ${K.cerrada.slice(11, 16)}` : ''}</p>
+    <div class="tarjetas" ${ciego ? 'style="display:none"' : ''}>
       <div class="tarjeta"><div class="etq">Ventas del día</div><div class="num">${$m(R.venta_total)}</div><div class="chico suave">${R.piezas} pares/artículos · contado ${$m(R.venta_contado)} · fiado ${$m(R.venta_credito)}</div></div>
       <div class="tarjeta"><div class="etq">Dinero que entró</div><div class="num verde-t">${$m(R.ingreso_total)}</div></div>
       <div class="tarjeta"><div class="etq">Gastos / salidas</div><div class="num rojo">${$m(R.gastos)}</div></div>
     </div>
     <div class="tarjetas">
       <div class="tarjeta clic" id="fondo"><div class="etq">🪙 Fondo con el que abrieron</div><div class="num">${$m(K.fondo)}</div>${K.usuario ? `<div class="chico suave">Capturó ${esc(K.usuario)}</div>` : ''}<div class="chico suave no-imprimir">${K.fondo ? 'Clic para cambiarlo' : 'Clic para capturarlo'}</div></div>
-      <div class="tarjeta" style="border-color:var(--primario)"><div class="etq">💵 Efectivo que debe haber en caja</div><div class="num">${$m(K.esperado)}</div><div class="chico suave">fondo ${$m(K.fondo)} + efectivo ${$m(R.total_por_metodo.efectivo)} − gastos ${$m(R.gastos)}</div></div>
+      ${ciego ? `<div class="tarjeta" style="border-color:var(--primario)"><div class="etq">💵 Efectivo que debe haber en caja</div><div class="num suave">🔒</div><div class="chico suave">Se muestra después de contar la caja</div></div>`
+        : `<div class="tarjeta" style="border-color:var(--primario)"><div class="etq">💵 Efectivo que debe haber en caja</div><div class="num">${$m(K.esperado)}</div><div class="chico suave">fondo ${$m(K.fondo)} + efectivo ${$m(R.total_por_metodo.efectivo)} − gastos ${$m(R.gastos)}</div></div>`}
       <div class="tarjeta clic" id="contado"><div class="etq">🧮 Efectivo contado al cerrar</div>
         ${K.contado === null ? `<div class="num suave">—</div><div class="chico suave no-imprimir">Clic para capturar lo que contaron</div>`
           : `<div class="num">${$m(K.contado)}</div><div class="chico"><b class="${K.diferencia === 0 ? 'verde-t' : 'rojo'}">${K.diferencia === 0 ? '✔ Cuadra exacto' : K.diferencia > 0 ? '▲ Sobran ' + $m(K.diferencia) : '▼ Faltan ' + $m(-K.diferencia)}</b></div>`}
       </div>
     </div>
-    <div class="panel"><h2>Entradas de dinero</h2>
+    <div class="panel" ${ciego ? 'style="display:none"' : ''}><h2>Entradas de dinero</h2>
       <table><thead><tr><th></th>${Object.values(METODOS).map((m) => `<th class="num">${m}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
         ${fila('Ventas de contado', R.entradas.contado)}${fila('Enganches de fiados', R.entradas.enganches)}${fila('Abonos de clientes', R.entradas.abonos)}
       </tbody><tfoot>${fila('Total', R.total_por_metodo)}</tfoot></table>
@@ -819,7 +834,7 @@ rutas.corte = async (fechaParam) => {
     caja.querySelector('form').onsubmit = (e) => { e.preventDefault(); guardar(inp.value); };
   };
   $('#fondo').onclick = () => capturarCaja('fondo', 'Fondo de caja', 'Efectivo con el que abrieron la caja este día (el cambio).', K.fondo || '');
-  $('#contado').onclick = () => capturarCaja('contado', 'Efectivo contado al cerrar', `Cuenten los billetes y monedas de la caja. Debería haber ${$m(K.esperado)}.`, K.contado);
+  $('#contado').onclick = () => cerrarCaja(fecha, recargar, K.contado);
   $('#gasto').onclick = () => {
     const caja = abrirModal(`<h2>Gasto o salida de caja</h2><form class="form">
       <label style="grid-column:1/-1">Concepto<input name="concepto" required placeholder="Comida, luz, pago a proveedor, retiro…"></label>
@@ -920,6 +935,51 @@ rutas.respaldos = async () => {
     </tbody></table>` : '<div class="vacio">Todavía no hay respaldos.</div>'}</div>`;
   $('#ahora').onclick = async () => { try { await POST('/api/respaldos'); aviso('Respaldo creado'); rutas.respaldos(); } catch (e) { err(e); } };
 };
+
+// =====================================================================
+// APERTURA Y CIERRE DE CAJA
+// =====================================================================
+function abrirCaja(alTerminar, opcional = false) {
+  const caja = abrirModal(`<h2>🔓 Abrir caja</h2><form class="form">
+    <p style="grid-column:1/-1;margin:0">¿Con cuánto efectivo empiezan hoy? (el cambio que hay en la caja)</p>
+    <label>Fondo<input name="monto" type="number" step="0.01" min="0" required placeholder="0.00"></label>
+    <div class="fila fin" style="grid-column:1/-1">${opcional ? '<button type="button" data-x>Ahorita no</button>' : '<button type="button" data-x>Cancelar</button>'}<button class="prim">Abrir caja</button></div></form>`);
+  caja.querySelector('[data-x]').onclick = cerrarModal;
+  caja.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await POST('/api/corte/caja', { fecha: isoDia(), fondo: e.target.monto.value }); cerrarModal(); aviso('Caja abierta'); alTerminar && alTerminar(); } catch (ex) { err(ex); }
+  };
+}
+function cerrarCaja(fecha, alTerminar, valor = null) {
+  const caja = abrirModal(`<h2>🔒 Cerrar caja</h2><form class="form">
+    <p style="grid-column:1/-1;margin:0">Cuenten todo el efectivo de la caja (billetes y monedas, incluido el fondo) y escriban el total.</p>
+    <label>Efectivo contado<input name="monto" type="number" step="0.01" min="0" required value="${valor ?? ''}"></label>
+    <div class="fila fin" style="grid-column:1/-1">${valor !== null && USR?.encargado ? '<button type="button" data-borrar class="peligro">Reabrir caja</button>' : ''}<button type="button" data-x>Cancelar</button><button class="prim">Cerrar caja</button></div></form>`);
+  caja.querySelector('[data-x]').onclick = cerrarModal;
+  const guardar = async (v) => {
+    try {
+      await POST('/api/corte/caja', { fecha, contado: v });
+      const c = await GET('/api/corte?fecha=' + fecha);
+      if (v === null) { cerrarModal(); aviso('Caja reabierta'); return alTerminar && alTerminar(); }
+      const dif = c.caja.diferencia;
+      abrirModal(`<h2>${dif === 0 ? '✔ La caja cuadra' : dif > 0 ? '▲ Sobra dinero' : '▼ Falta dinero'}</h2>
+        <table><tbody><tr><td>Debería haber</td><td class="num">${$m(c.caja.esperado)}</td></tr>
+        <tr><td>Contaron</td><td class="num">${$m(c.caja.contado)}</td></tr>
+        <tr><td><b>Diferencia</b></td><td class="num"><b class="${dif === 0 ? 'verde-t' : 'rojo'}">${dif === 0 ? '$0.00' : (dif > 0 ? '+' : '−') + $m(Math.abs(dif))}</b></td></tr></tbody></table>
+        <div class="fila fin" style="margin-top:14px"><button class="prim" data-ok>Ver corte</button></div>`)
+        .querySelector('[data-ok]').onclick = () => { cerrarModal(); alTerminar && alTerminar(); };
+    } catch (ex) { err(ex); }
+  };
+  caja.querySelector('[data-borrar]')?.addEventListener('click', () => guardar(null));
+  caja.querySelector('form').onsubmit = (e) => { e.preventDefault(); guardar(e.target.monto.value); };
+}
+// Al entrar: si la caja de hoy no está abierta, preguntar con cuánto abren
+async function revisarCajaAlEntrar() {
+  try {
+    const c = await GET('/api/corte?fecha=' + isoDia());
+    if (!c.caja.abierta) abrirCaja(() => navegar(), true);
+  } catch {}
+}
 
 // =====================================================================
 // USUARIOS
@@ -1028,7 +1088,8 @@ async function pantallaEntrar() {
         USR = r.usuario; aplicarUsuario();
         pant.classList.add('oculto'); pant.innerHTML = '';
         if (nuevo) aviso('NIP creado. ¡Bienvenido!');
-        navegar();
+        history.replaceState(null, '', '#/inicio'); await navegar();
+        revisarCajaAlEntrar();
       } catch (ex) {
         $('[data-error]', pant).textContent = ex.message;
         $$('input', f).forEach((i) => (i.value = '')); $('input', f).focus();
@@ -1041,5 +1102,5 @@ async function pantallaEntrar() {
 // ---------- arranque ----------
 (async () => {
   try { await refrescarUsuario(); } catch {}
-  if (USR) navegar(); else pantallaEntrar();
+  if (USR) { await navegar(); revisarCajaAlEntrar(); } else pantallaEntrar();
 })();
