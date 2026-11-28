@@ -588,7 +588,17 @@ function obtenerVenta(id) {
   `).get(id);
   if (!v) return null;
   v.items = db.prepare('SELECT * FROM venta_items WHERE venta_id=? ORDER BY id').all(id);
-  if (v.cliente_id) v.saldo_cliente = saldoCliente(v.cliente_id);
+  if (v.cliente_id) {
+    v.saldo_cliente = saldoCliente(v.cliente_id);
+    // Saldo que traía el cliente justo antes de esta venta
+    const ant = db.prepare(`
+      SELECT COALESCE((SELECT SUM(total - pago_inicial) FROM ventas
+                        WHERE cliente_id=@c AND tipo IN ('credito','adeudo') AND cancelada=0 AND id < @id), 0)
+           - COALESCE((SELECT SUM(monto) FROM abonos WHERE cliente_id=@c AND cancelado=0 AND fecha < @f), 0) AS s
+    `).get({ c: v.cliente_id, id: v.id, f: v.fecha }).s;
+    v.saldo_anterior = Math.round(ant * 100) / 100;
+    v.saldo_despues = Math.round((ant + (v.tipo === 'credito' && !v.cancelada ? v.total - v.pago_inicial : 0)) * 100) / 100;
+  }
   return v;
 }
 
@@ -834,7 +844,7 @@ app.get('/api/version', (req, res) => res.json({ version: require('./package.jso
 app.get(/^(?!\/api\/).*/, (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 app.listen(PORT, HOST, () => {
-  console.log(`Zapatería lista en http://localhost:${PORT}  (datos en ${DATA_DIR})`);
+  console.log(`Zapatería Liz lista en http://localhost:${PORT}  (datos en ${DATA_DIR})`);
   respaldoDelDia();
   setInterval(respaldoDelDia, 60 * 60 * 1000); // revisa cada hora si ya hay respaldo del día
 });

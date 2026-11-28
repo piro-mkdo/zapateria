@@ -73,7 +73,7 @@ else
 fi
 ICONO_TXT="[Desktop Entry]
 Type=Application
-Name=Zapatería
+Name=Zapatería Liz
 Comment=Ventas, fiados e inventario
 Exec=$ABRIR
 Icon=applications-office

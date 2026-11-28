@@ -375,6 +375,8 @@ async function cobrar() {
   } catch (e) { err(e); btn.disabled = false; }
 }
 
+const NEGOCIO = 'Zapatería Liz';
+
 // ---------- WhatsApp ----------
 async function copiarTexto(t) {
   try { await navigator.clipboard.writeText(t); }
@@ -405,17 +407,22 @@ function conectarWhats(caja, tel, texto) {
 }
 function textoNota(v) {
   const L = [];
-  L.push(`*ZAPATERÍA* · Nota #${v.id}`, fFecha(v.fecha));
+  L.push(`*${NEGOCIO.toUpperCase()}* · Nota #${v.id}`, fFecha(v.fecha));
   if (v.cliente) L.push(`Cliente: ${v.cliente}`);
+  if (v.usuario) L.push(`Le atendió: ${v.usuario}`);
   L.push('');
   v.items.forEach((i) => L.push(`• ${i.cantidad} ${i.descripcion}${i.talla ? ' talla ' + i.talla : ''}: ${$m(i.importe)}`));
   L.push('');
   if (v.descuento > 0) L.push(`Subtotal: ${$m(v.subtotal)}`, `Descuento: -${$m(v.descuento)}`);
   L.push(`*TOTAL: ${$m(v.total)}*`);
-  if (v.tipo === 'contado') L.push(`Pagado (${METODOS[v.metodo]})`);
-  else {
-    L.push(`Crédito · Enganche: ${$m(v.pago_inicial)}`, `Resta de esta compra: ${$m(v.total - v.pago_inicial)}`);
-    if (v.saldo_cliente != null) L.push(`*Saldo total pendiente: ${$m(v.saldo_cliente)}*`);
+  if (v.tipo === 'contado') {
+    L.push(`Pagado (${METODOS[v.metodo]})`);
+    if (v.cliente_id && v.saldo_anterior > 0) L.push('', `Saldo pendiente de su cuenta: *${$m(v.saldo_anterior)}*`);
+  } else {
+    L.push('', '*Su cuenta:*', `Saldo anterior: ${$m(v.saldo_anterior)}`, `+ Esta compra: ${$m(v.total)}`);
+    if (v.pago_inicial > 0) L.push(`− Abono / enganche: ${$m(v.pago_inicial)}`);
+    L.push(`*= Saldo total pendiente: ${$m(v.saldo_despues)}*`);
+    if (!v.cancelada && v.saldo_cliente !== v.saldo_despues) L.push(`(Saldo al día de hoy: ${$m(v.saldo_cliente)})`);
   }
   if (v.cancelada) L.push('', '*** NOTA CANCELADA ***');
   L.push('', '¡Gracias por su compra! 👞');
@@ -424,12 +431,19 @@ function textoNota(v) {
 
 function htmlNota(v) {
   return `<div class="nota">
-    <div style="text-align:center"><b style="font-size:16px">ZAPATERÍA</b><br>Nota #${v.id}<br>${fFecha(v.fecha)}</div><hr>
+    <div style="text-align:center"><b style="font-size:16px">${NEGOCIO.toUpperCase()}</b><br>Nota #${v.id}<br>${fFecha(v.fecha)}</div><hr>
     ${v.cliente ? `Cliente: ${esc(v.cliente)}<br>` : ''}${v.usuario ? `Atendió: ${esc(v.usuario)}<br>` : ''}
     <table>${v.items.map((i) => `<tr><td>${i.cantidad} ${esc(i.descripcion)}${i.talla ? ' talla ' + esc(i.talla) : ''}</td><td style="text-align:right">${$m(i.importe)}</td></tr>`).join('')}</table><hr>
     ${v.descuento > 0 ? `Subtotal: ${$m(v.subtotal)}<br>Descuento: -${$m(v.descuento)}<br>` : ''}
     <b>TOTAL: ${$m(v.total)}</b><br>
-    ${v.tipo === 'contado' ? `Pagado (${METODOS[v.metodo]})` : `Crédito · Enganche: ${$m(v.pago_inicial)}<br>Resta de esta compra: ${$m(v.total - v.pago_inicial)}${v.saldo_cliente != null ? `<br>Saldo total del cliente: ${$m(v.saldo_cliente)}` : ''}`}
+    ${v.tipo === 'contado'
+      ? `Pagado (${METODOS[v.metodo]})${v.cliente_id && v.saldo_anterior > 0 ? `<hr>Saldo pendiente de su cuenta: <b>${$m(v.saldo_anterior)}</b>` : ''}`
+      : `<hr><table>
+          <tr><td>Saldo anterior</td><td style="text-align:right">${$m(v.saldo_anterior)}</td></tr>
+          <tr><td>+ Esta compra</td><td style="text-align:right">${$m(v.total)}</td></tr>
+          ${v.pago_inicial > 0 ? `<tr><td>− Abono / enganche</td><td style="text-align:right">${$m(v.pago_inicial)}</td></tr>` : ''}
+          <tr><td><b>= Saldo pendiente</b></td><td style="text-align:right"><b>${$m(v.saldo_despues)}</b></td></tr></table>
+        ${!v.cancelada && v.saldo_cliente !== v.saldo_despues ? `<div class="chico">Saldo al día de hoy: ${$m(v.saldo_cliente)}</div>` : ''}`}
     ${v.cancelada ? `<br><b>*** CANCELADA ***</b>${v.cancelada_por ? ' por ' + esc(v.cancelada_por) : ''}` : ''}
     <hr><div style="text-align:center">¡Gracias por su compra!</div></div>`;
 }
@@ -593,7 +607,7 @@ rutas.cliente = async (id) => {
   conectarWhats(app, c.telefono, () => {
     const abonos = c.movimientos.filter((m) => m.clase !== 'cargo' && !m.cancelado);
     const ult = abonos[abonos.length - 1];
-    const L = [`Hola ${c.nombre} 👋`, 'Te compartimos tu estado de cuenta en la *Zapatería*:', ''];
+    const L = [`Hola ${c.nombre} 👋`, `Te compartimos tu estado de cuenta en *${NEGOCIO}*:`, ''];
     L.push(c.saldo > 0 ? `*Saldo pendiente: ${$m(c.saldo)}*` : c.saldo < 0 ? `*Saldo a tu favor: ${$m(-c.saldo)}*` : '*Tu cuenta está liquidada* ✅');
     if (ult) L.push(`Último abono: ${$m(ult.monto)} el ${fFecha(ult.fecha, false)}`);
     L.push('', '¡Gracias por tu preferencia!');
@@ -1124,7 +1138,7 @@ async function pantallaEntrar() {
   let usuarios = [];
   try { usuarios = await GET('/api/sesion/usuarios'); } catch (e) { pant.innerHTML = `<div class="entrar-caja"><p class="rojo">${esc(e.message)}</p></div>`; return; }
   const elegir = () => {
-    pant.innerHTML = `<div class="entrar-caja"><div class="marca-grande">👞 Zapatería</div><p class="suave">¿Quién va a atender?</p>
+    pant.innerHTML = `<div class="entrar-caja"><div class="marca-grande">👞 ${NEGOCIO}</div><p class="suave">¿Quién va a atender?</p>
       <div class="entrar-usuarios">${usuarios.map((u) => `<button data-u="${u.id}">${u.rol === 'encargado' ? '👤' : '🙋'} ${esc(u.nombre)}</button>`).join('')}</div></div>`;
     $$('[data-u]', pant).forEach((b) => b.onclick = () => pedirNip(usuarios.find((u) => String(u.id) === b.dataset.u)));
   };
