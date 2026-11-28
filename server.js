@@ -512,8 +512,18 @@ app.get('/api/corte', h((req) => {
   for (const g of Object.values(entradas)) for (const m of METODOS) g[m] = r2(g[m]);
   for (const m of METODOS) totalPorMetodo[m] = r2(totalPorMetodo[m]);
 
+  const caja = db.prepare('SELECT fondo, contado FROM cajas WHERE fecha=?').get(fecha) || { fondo: 0, contado: null };
+  const efectivoMovs = r2(totalPorMetodo.efectivo - totalGastos);
+  const esperado = r2(caja.fondo + efectivoMovs);
+
   return {
     fecha,
+    caja: {
+      fondo: r2(caja.fondo),
+      contado: caja.contado === null ? null : r2(caja.contado),
+      esperado,
+      diferencia: caja.contado === null ? null : r2(caja.contado - esperado),
+    },
     resumen: {
       venta_contado: r2(ventaContado),
       venta_credito: r2(ventaCredito),
@@ -522,10 +532,31 @@ app.get('/api/corte', h((req) => {
       gastos: r2(totalGastos),
       entradas, total_por_metodo: totalPorMetodo,
       ingreso_total: r2(METODOS.reduce((s, m) => s + totalPorMetodo[m], 0)),
-      efectivo_en_caja: r2(totalPorMetodo.efectivo - totalGastos),
+      efectivo_en_caja: efectivoMovs,
     },
     ventas, abonos, gastos,
   };
+}));
+
+// Fondo de caja (al abrir) y efectivo contado (al cerrar) de un día
+app.post('/api/corte/caja', h((req) => {
+  const fecha = txt(req.body.fecha) || db.prepare(`SELECT date('now','localtime') d`).get().d;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) falla('Fecha no válida');
+  const actual = db.prepare('SELECT fondo, contado FROM cajas WHERE fecha=?').get(fecha) || { fondo: 0, contado: null };
+  let { fondo, contado } = actual;
+  if ('fondo' in req.body) {
+    fondo = r2(req.body.fondo);
+    if (!(fondo >= 0)) falla('El fondo no puede ser negativo');
+  }
+  if ('contado' in req.body) {
+    contado = req.body.contado === null || req.body.contado === '' ? null : r2(req.body.contado);
+    if (contado !== null && !(contado >= 0)) falla('El efectivo contado no puede ser negativo');
+  }
+  db.prepare(`
+    INSERT INTO cajas (fecha, fondo, contado) VALUES (?,?,?)
+    ON CONFLICT(fecha) DO UPDATE SET fondo=excluded.fondo, contado=excluded.contado, actualizado=datetime('now','localtime')
+  `).run(fecha, fondo, contado);
+  return { fecha, fondo, contado };
 }));
 
 // =====================================================================

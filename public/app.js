@@ -761,6 +761,7 @@ rutas.corte = async (fechaParam) => {
   const fecha = fechaParam || isoDia();
   const c = await GET('/api/corte?fecha=' + fecha);
   const R = c.resumen;
+  const K = c.caja;
   const fila = (etq, g) => `<tr><td>${etq}</td>${Object.keys(METODOS).map((m) => `<td class="num">${$m(g[m])}</td>`).join('')}<td class="num"><b>${$m(Object.values(g).reduce((s, x) => s + x, 0))}</b></td></tr>`;
   app.innerHTML = `
     <div class="entre"><h1>Corte del día</h1>
@@ -770,7 +771,14 @@ rutas.corte = async (fechaParam) => {
       <div class="tarjeta"><div class="etq">Ventas del día</div><div class="num">${$m(R.venta_total)}</div><div class="chico suave">${R.piezas} pares/artículos · contado ${$m(R.venta_contado)} · fiado ${$m(R.venta_credito)}</div></div>
       <div class="tarjeta"><div class="etq">Dinero que entró</div><div class="num verde-t">${$m(R.ingreso_total)}</div></div>
       <div class="tarjeta"><div class="etq">Gastos / salidas</div><div class="num rojo">${$m(R.gastos)}</div></div>
-      <div class="tarjeta" style="border-color:var(--primario)"><div class="etq">💵 Efectivo que debe haber en caja</div><div class="num">${$m(R.efectivo_en_caja)}</div><div class="chico suave">+ el fondo con el que abrieron</div></div>
+    </div>
+    <div class="tarjetas">
+      <div class="tarjeta clic" id="fondo"><div class="etq">🪙 Fondo con el que abrieron</div><div class="num">${$m(K.fondo)}</div><div class="chico suave no-imprimir">${K.fondo ? 'Clic para cambiarlo' : 'Clic para capturarlo'}</div></div>
+      <div class="tarjeta" style="border-color:var(--primario)"><div class="etq">💵 Efectivo que debe haber en caja</div><div class="num">${$m(K.esperado)}</div><div class="chico suave">fondo ${$m(K.fondo)} + efectivo ${$m(R.total_por_metodo.efectivo)} − gastos ${$m(R.gastos)}</div></div>
+      <div class="tarjeta clic" id="contado"><div class="etq">🧮 Efectivo contado al cerrar</div>
+        ${K.contado === null ? `<div class="num suave">—</div><div class="chico suave no-imprimir">Clic para capturar lo que contaron</div>`
+          : `<div class="num">${$m(K.contado)}</div><div class="chico"><b class="${K.diferencia === 0 ? 'verde-t' : 'rojo'}">${K.diferencia === 0 ? '✔ Cuadra exacto' : K.diferencia > 0 ? '▲ Sobran ' + $m(K.diferencia) : '▼ Faltan ' + $m(-K.diferencia)}</b></div>`}
+      </div>
     </div>
     <div class="panel"><h2>Entradas de dinero</h2>
       <table><thead><tr><th></th>${Object.values(METODOS).map((m) => `<th class="num">${m}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
@@ -797,6 +805,19 @@ rutas.corte = async (fechaParam) => {
   $('#fecha').onchange = (e) => location.hash = '#/corte/' + e.target.value;
   $('#imprimir').onclick = imprimirPagina;
   $$('tr[data-v]').forEach((tr) => tr.onclick = () => verVenta(tr.dataset.v, recargar));
+  const capturarCaja = (campo, titulo, ayuda, valor) => {
+    const caja = abrirModal(`<h2>${titulo}</h2><form class="form">
+      <p class="suave" style="grid-column:1/-1;margin:0">${ayuda}</p>
+      <label>Monto<input name="monto" type="number" step="0.01" min="0" required value="${valor ?? ''}"></label>
+      <div class="fila fin" style="grid-column:1/-1">${campo === 'contado' && valor !== null ? '<button type="button" data-borrar class="peligro">Borrar conteo</button>' : ''}<button type="button" data-x>Cancelar</button><button class="prim">Guardar</button></div></form>`);
+    const inp = caja.querySelector('input'); inp.focus(); inp.select();
+    caja.querySelector('[data-x]').onclick = cerrarModal;
+    const guardar = async (v) => { try { await POST('/api/corte/caja', { fecha, [campo]: v }); cerrarModal(); recargar(); } catch (ex) { err(ex); } };
+    const b = caja.querySelector('[data-borrar]'); if (b) b.onclick = () => guardar(null);
+    caja.querySelector('form').onsubmit = (e) => { e.preventDefault(); guardar(inp.value); };
+  };
+  $('#fondo').onclick = () => capturarCaja('fondo', 'Fondo de caja', 'Efectivo con el que abrieron la caja este día (el cambio).', K.fondo || '');
+  $('#contado').onclick = () => capturarCaja('contado', 'Efectivo contado al cerrar', `Cuenten los billetes y monedas de la caja. Debería haber ${$m(K.esperado)}.`, K.contado);
   $('#gasto').onclick = () => {
     const caja = abrirModal(`<h2>Gasto o salida de caja</h2><form class="form">
       <label style="grid-column:1/-1">Concepto<input name="concepto" required placeholder="Comida, luz, pago a proveedor, retiro…"></label>

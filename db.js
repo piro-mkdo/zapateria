@@ -112,6 +112,15 @@ const migraciones = [
   CREATE INDEX ix_items_venta ON venta_items(venta_id);
   CREATE INDEX ix_mov_variante ON movimientos_inv(variante_id);
   `,
+  // v2: fondo de caja y conteo al cerrar, uno por día
+  `
+  CREATE TABLE cajas (
+    fecha TEXT PRIMARY KEY,          -- YYYY-MM-DD
+    fondo REAL NOT NULL DEFAULT 0,   -- efectivo con el que abrieron
+    contado REAL,                    -- efectivo contado al cerrar (NULL = aún no se cuenta)
+    actualizado TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  `,
 ];
 
 function migrar() {
