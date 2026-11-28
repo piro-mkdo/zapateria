@@ -1,7 +1,8 @@
 // Servidor local de la zapatería
 const path = require('path');
 const express = require('express');
-const { db, DATA_DIR, BACKUP_DIR, respaldar, respaldoDelDia } = require('./db');
+const crypto = require('crypto');
+const { setUsuario, db, DATA_DIR, BACKUP_DIR, respaldar, respaldoDelDia } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3030;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -44,6 +45,164 @@ function fechaValida(f) {
   }
   falla('Fecha no válida');
 }
+
+
+// =====================================================================
+// USUARIOS Y SESIONES
+// =====================================================================
+// Encargados (Martín, Claudia) pueden todo. "Apoyo" puede vender, cobrar
+// abonos, registrar gastos y entradas de mercancía, pero no cancelar,
+// cambiar precios, dar descuentos, ver reportes ni respaldos.
+const SESION_HORAS = 12;
+const sesiones = new Map();     // token -> { id, visto }
+const intentos = new Map();     // usuario_id -> { fallas, hasta }
+
+function hashNip(nip, sal = crypto.randomBytes(8).toString('hex')) {
+  return sal + ':' + crypto.scryptSync(String(nip), sal, 32).toString('hex');
+}
+function nipCorrecto(nip, guardado) {
+  if (!guardado) return false;
+  const [sal, hash] = guardado.split(':');
+  const prueba = crypto.scryptSync(String(nip), sal, 32);
+  return crypto.timingSafeEqual(prueba, Buffer.from(hash, 'hex'));
+}
+const nipValido = (n) => /^\d{4}$/.test(String(n || ''));
+const usuarioPublico = (u) => u && ({ id: u.id, nombre: u.nombre, rol: u.rol, encargado: u.rol === 'encargado' });
+
+function leerCookie(req, nombre) {
+  const m = (req.headers.cookie || '').match(new RegExp('(?:^|;\\s*)' + nombre + '=([^;]+)'));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+function usuarioDeReq(req) {
+  const token = leerCookie(req, 'zs');
+  const s = token && sesiones.get(token);
+  if (!s) return null;
+  if (Date.now() - s.visto > SESION_HORAS * 3600e3) { sesiones.delete(token); return null; }
+  const u = db.prepare('SELECT id, nombre, rol FROM usuarios WHERE id=? AND activo=1').get(s.id);
+  if (!u) { sesiones.delete(token); return null; }
+  s.visto = Date.now();
+  return u;
+}
+function nombresEncargados() {
+  const n = db.prepare(`SELECT nombre FROM usuarios WHERE rol='encargado' AND activo=1 ORDER BY id`).all().map((r) => r.nombre);
+  return n.length > 1 ? n.slice(0, -1).join(', ') + ' o ' + n[n.length - 1] : (n[0] || 'un encargado');
+}
+
+const RUTAS_PUBLICAS = ['/api/version', '/api/sesion/usuarios', '/api/sesion/entrar', '/api/sesion/yo', '/api/sesion/salir'];
+// Lo que sí puede hacer "Apoyo" además de consultar
+const APOYO_PUEDE = [
+  ['POST', /^\/api\/ventas$/],
+  ['POST', /^\/api\/abonos$/],
+  ['POST', /^\/api\/clientes$/],
+  ['PUT', /^\/api\/clientes\/\d+$/],
+  ['POST', /^\/api\/gastos$/],
+  ['POST', /^\/api\/corte\/caja$/],
+  ['POST', /^\/api\/variantes\/\d+\/movimiento$/],   // solo entradas (se revisa abajo)
+  ['POST', /^\/api\/sesion\/nip$/],
+];
+const APOYO_NO_VE = [/^\/api\/reportes/, /^\/api\/respaldos/, /^\/api\/usuarios/];
+
+app.use('/api', (req, res, next) => {
+  setUsuario(null);
+  const ruta = req.baseUrl + req.path;
+  const u = usuarioDeReq(req);
+  req.usuario = u;
+  if (RUTAS_PUBLICAS.includes(ruta)) return next();
+  if (!u) return res.status(401).json({ error: 'Inicia sesión para continuar', sesion: true });
+  if (u.rol !== 'encargado') {
+    const negar = () => res.status(403).json({ error: `Esto solo lo puede hacer ${nombresEncargados()}` });
+    if (req.method === 'GET') { if (APOYO_NO_VE.some((r) => r.test(ruta))) return negar(); }
+    else if (!APOYO_PUEDE.some(([m, r]) => m === req.method && r.test(ruta))) return negar();
+    else if (/\/movimiento$/.test(ruta) && req.body.tipo !== 'entrada') return negar();
+  }
+  setUsuario(u);
+  next();
+});
+
+app.get('/api/sesion/usuarios', h(() =>
+  db.prepare(`SELECT id, nombre, rol, nip IS NOT NULL AS tiene_nip FROM usuarios WHERE activo=1 ORDER BY rol='apoyo', id`).all()
+    .map((u) => ({ ...u, tiene_nip: !!u.tiene_nip }))));
+
+app.get('/api/sesion/yo', h((req) => ({ usuario: usuarioPublico(req.usuario) })));
+
+app.post('/api/sesion/entrar', h((req, res) => {
+  const id = parseInt(req.body.id, 10);
+  const u = db.prepare('SELECT * FROM usuarios WHERE id=? AND activo=1').get(id);
+  if (!u) falla('Usuario no encontrado');
+  const nip = String(req.body.nip || '');
+  const bloqueo = intentos.get(u.id);
+  if (bloqueo && bloqueo.hasta > Date.now()) falla(`Demasiados intentos. Espera ${Math.ceil((bloqueo.hasta - Date.now()) / 1000)} segundos.`);
+  if (!u.nip) {
+    // Primera vez: el usuario crea su NIP
+    if (!nipValido(nip)) falla('El NIP debe ser de 4 números');
+    if (String(req.body.confirmar || '') !== nip) falla('Los dos NIP no coinciden');
+    db.prepare('UPDATE usuarios SET nip=? WHERE id=?').run(hashNip(nip), u.id);
+  } else if (!nipCorrecto(nip, u.nip)) {
+    const f = (bloqueo?.fallas || 0) + 1;
+    intentos.set(u.id, { fallas: f, hasta: f >= 5 ? Date.now() + 60e3 : 0 });
+    falla(f >= 5 ? 'NIP incorrecto. Espera un minuto para volver a intentar.' : 'NIP incorrecto');
+  }
+  intentos.delete(u.id);
+  const token = crypto.randomBytes(24).toString('hex');
+  sesiones.set(token, { id: u.id, visto: Date.now() });
+  res.setHeader('Set-Cookie', `zs=${token}; HttpOnly; SameSite=Strict; Path=/`);
+  return { usuario: usuarioPublico(u) };
+}));
+
+app.post('/api/sesion/salir', (req, res) => {
+  const token = leerCookie(req, 'zs');
+  if (token) sesiones.delete(token);
+  res.setHeader('Set-Cookie', 'zs=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+  res.json({ ok: true });
+});
+
+app.post('/api/sesion/nip', h((req) => {
+  const u = db.prepare('SELECT * FROM usuarios WHERE id=?').get(req.usuario.id);
+  if (!nipCorrecto(req.body.actual, u.nip)) falla('El NIP actual no es correcto');
+  if (!nipValido(req.body.nuevo)) falla('El NIP nuevo debe ser de 4 números');
+  db.prepare('UPDATE usuarios SET nip=? WHERE id=?').run(hashNip(req.body.nuevo), u.id);
+  return { ok: true };
+}));
+
+// ---- Administración de usuarios (solo encargados) ----
+app.get('/api/usuarios', h(() =>
+  db.prepare(`SELECT id, nombre, rol, activo, nip IS NOT NULL AS tiene_nip, creado FROM usuarios ORDER BY activo DESC, rol='apoyo', id`).all()
+    .map((u) => ({ ...u, tiene_nip: !!u.tiene_nip }))));
+
+function datosUsuario(b) {
+  const nombre = txt(b.nombre);
+  if (!nombre) falla('Escribe el nombre');
+  const rol = b.rol === 'encargado' ? 'encargado' : 'apoyo';
+  return { nombre, rol };
+}
+function validarEncargados() {
+  const n = db.prepare(`SELECT COUNT(*) n FROM usuarios WHERE rol='encargado' AND activo=1`).get().n;
+  if (n < 1) falla('Debe quedar al menos un encargado activo');
+}
+
+app.post('/api/usuarios', h((req) => {
+  const d = datosUsuario(req.body);
+  if (db.prepare('SELECT 1 FROM usuarios WHERE nombre=? COLLATE NOCASE').get(d.nombre)) falla('Ya existe un usuario con ese nombre');
+  const r = db.prepare('INSERT INTO usuarios (nombre, rol) VALUES (?,?)').run(d.nombre, d.rol);
+  return { id: r.lastInsertRowid };
+}));
+
+app.put('/api/usuarios/:id', h((req) => {
+  const d = datosUsuario(req.body);
+  if (db.prepare('SELECT 1 FROM usuarios WHERE nombre=? COLLATE NOCASE AND id<>?').get(d.nombre, req.params.id)) falla('Ya existe un usuario con ese nombre');
+  const activo = req.body.activo === undefined ? 1 : (req.body.activo ? 1 : 0);
+  db.transaction(() => {
+    db.prepare('UPDATE usuarios SET nombre=?, rol=?, activo=? WHERE id=?').run(d.nombre, d.rol, activo, req.params.id);
+    validarEncargados();
+  })();
+  return { ok: true };
+}));
+
+app.post('/api/usuarios/:id/borrar-nip', h((req) => {
+  db.prepare('UPDATE usuarios SET nip=NULL WHERE id=?').run(req.params.id);
+  for (const [t, s] of sesiones) if (String(s.id) === String(req.params.id)) sesiones.delete(t);
+  return { ok: true };
+}));
 
 // ---------- saldos ----------
 const SQL_SALDO = `
@@ -273,13 +432,13 @@ app.get('/api/clientes/:id', h((req) => {
   const c = db.prepare('SELECT * FROM clientes WHERE id=?').get(req.params.id);
   if (!c) falla('Cliente no encontrado');
   const cargos = db.prepare(`
-    SELECT 'cargo' AS clase, id, fecha, tipo, total, pago_inicial, metodo, notas, cancelada AS cancelado
+    SELECT 'cargo' AS clase, id, fecha, tipo, total, pago_inicial, metodo, notas, cancelada AS cancelado, usuario
     FROM ventas WHERE cliente_id=? AND tipo IN ('credito','adeudo')
   `).all(c.id);
   const itemsStmt = db.prepare('SELECT descripcion, talla, cantidad FROM venta_items WHERE venta_id=?');
   for (const cg of cargos) cg.items = itemsStmt.all(cg.id);
   const abonos = db.prepare(`
-    SELECT 'abono' AS clase, id, fecha, monto, metodo, notas, cancelado FROM abonos WHERE cliente_id=?
+    SELECT 'abono' AS clase, id, fecha, monto, metodo, notas, cancelado, usuario FROM abonos WHERE cliente_id=?
   `).all(c.id);
   const movs = [...cargos, ...abonos].sort((a, b) => a.fecha.localeCompare(b.fecha) || (a.clase === 'cargo' ? -1 : 1));
   let saldo = 0;
@@ -348,6 +507,7 @@ app.post('/api/ventas', h((req) => {
   const metodo = METODOS.includes(b.metodo) ? b.metodo : 'efectivo';
   const clienteId = b.cliente_id ? parseInt(b.cliente_id, 10) : null;
   const items = Array.isArray(b.items) ? b.items : [];
+  const esEncargado = req.usuario && req.usuario.rol === 'encargado';
   if (!items.length) falla('La venta no tiene artículos');
   if (tipo === 'credito' && !clienteId) falla('Para vender a crédito elige un cliente');
   if (clienteId && !db.prepare('SELECT 1 FROM clientes WHERE id=? AND activo=1').get(clienteId)) falla('Cliente no encontrado');
@@ -365,9 +525,10 @@ app.post('/api/ventas', h((req) => {
       let varianteId = it.variante_id ? parseInt(it.variante_id, 10) : null;
       if (varianteId) {
         const v = db.prepare(`
-          SELECT v.*, p.marca, p.modelo, p.color FROM variantes v JOIN productos p ON p.id=v.producto_id WHERE v.id=?
+          SELECT v.*, p.marca, p.modelo, p.color, p.precio AS precio_lista FROM variantes v JOIN productos p ON p.id=v.producto_id WHERE v.id=?
         `).get(varianteId);
         if (!v) falla('Un artículo ya no existe en inventario');
+        if (!esEncargado && precio < v.precio_lista) falla(`Bajar el precio solo lo puede hacer ${nombresEncargados()}`);
         const pedido = (usado.get(v.id) || 0) + cantidad;
         if (pedido > v.existencia) {
           falla(`No hay suficientes: ${[v.marca, v.modelo, v.color].filter(Boolean).join(' ')} talla ${v.talla} (hay ${v.existencia})`);
@@ -380,6 +541,7 @@ app.post('/api/ventas', h((req) => {
     }
     const subtotal = r2(lineas.reduce((s, l) => s + l.importe, 0));
     const descuento = r2(b.descuento);
+    if (descuento > 0 && !esEncargado) falla(`Los descuentos solo los puede dar ${nombresEncargados()}`);
     if (descuento < 0 || descuento > subtotal) falla('El descuento no es válido');
     const total = r2(subtotal - descuento);
     let pagoInicial = total;
@@ -431,8 +593,8 @@ app.get('/api/ventas', h((req) => {
   const hasta = txt(req.query.hasta) || '9999-12-31';
   const tipos = req.query.adeudos === '1' ? `('contado','credito','adeudo')` : `('contado','credito')`;
   return db.prepare(`
-    SELECT v.id, v.fecha, v.tipo, v.total, v.pago_inicial, v.metodo, v.cancelada, c.nombre AS cliente,
-      (SELECT GROUP_CONCAT(descripcion || CASE WHEN talla<>'' THEN ' #' || talla ELSE '' END ||
+    SELECT v.id, v.fecha, v.tipo, v.total, v.pago_inicial, v.metodo, v.cancelada, v.usuario, v.cancelada_por, c.nombre AS cliente,
+      (SELECT GROUP_CONCAT(descripcion || CASE WHEN talla<>'' THEN ' talla ' || talla ELSE '' END ||
               CASE WHEN cantidad>1 THEN ' x' || cantidad ELSE '' END, ', ')
        FROM venta_items WHERE venta_id=v.id) AS articulos
     FROM ventas v LEFT JOIN clientes c ON c.id=v.cliente_id
@@ -512,7 +674,7 @@ app.get('/api/corte', h((req) => {
   for (const g of Object.values(entradas)) for (const m of METODOS) g[m] = r2(g[m]);
   for (const m of METODOS) totalPorMetodo[m] = r2(totalPorMetodo[m]);
 
-  const caja = db.prepare('SELECT fondo, contado FROM cajas WHERE fecha=?').get(fecha) || { fondo: 0, contado: null };
+  const caja = db.prepare('SELECT fondo, contado, usuario FROM cajas WHERE fecha=?').get(fecha) || { fondo: 0, contado: null, usuario: null };
   const efectivoMovs = r2(totalPorMetodo.efectivo - totalGastos);
   const esperado = r2(caja.fondo + efectivoMovs);
 
@@ -523,6 +685,7 @@ app.get('/api/corte', h((req) => {
       contado: caja.contado === null ? null : r2(caja.contado),
       esperado,
       diferencia: caja.contado === null ? null : r2(caja.contado - esperado),
+      usuario: caja.usuario,
     },
     resumen: {
       venta_contado: r2(ventaContado),

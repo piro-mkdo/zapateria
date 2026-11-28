@@ -17,6 +17,12 @@ const db = new Database(DB_FILE);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
+// Usuario que está haciendo la operación actual. Lo fija el servidor en cada
+// petición y lo leen los triggers para guardar quién hizo cada movimiento.
+let usuarioActual = null;
+const setUsuario = (u) => { usuarioActual = u; };
+db.function('usuario_actual', { deterministic: false }, () => (usuarioActual ? usuarioActual.nombre : null));
+
 // Migraciones por versión (PRAGMA user_version)
 const migraciones = [
   // v1: esquema inicial
@@ -121,6 +127,42 @@ const migraciones = [
     actualizado TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   );
   `,
+  // v3: usuarios con NIP y registro de quién hizo cada movimiento
+  `
+  CREATE TABLE usuarios (
+    id INTEGER PRIMARY KEY,
+    nombre TEXT NOT NULL UNIQUE,
+    rol TEXT NOT NULL DEFAULT 'apoyo',   -- encargado | apoyo
+    nip TEXT,                            -- sal:hash (NULL = lo crea al entrar la primera vez)
+    activo INTEGER NOT NULL DEFAULT 1,
+    creado TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  INSERT INTO usuarios (nombre, rol) VALUES ('Martín','encargado'), ('Claudia','encargado'), ('Apoyo','apoyo');
+
+  ALTER TABLE ventas ADD COLUMN usuario TEXT;
+  ALTER TABLE ventas ADD COLUMN cancelada_por TEXT;
+  ALTER TABLE abonos ADD COLUMN usuario TEXT;
+  ALTER TABLE abonos ADD COLUMN cancelado_por TEXT;
+  ALTER TABLE gastos ADD COLUMN usuario TEXT;
+  ALTER TABLE gastos ADD COLUMN cancelado_por TEXT;
+  ALTER TABLE movimientos_inv ADD COLUMN usuario TEXT;
+  ALTER TABLE clientes ADD COLUMN usuario TEXT;
+  ALTER TABLE cajas ADD COLUMN usuario TEXT;
+
+  CREATE TRIGGER tr_ventas_usr AFTER INSERT ON ventas BEGIN UPDATE ventas SET usuario = usuario_actual() WHERE id = NEW.id; END;
+  CREATE TRIGGER tr_ventas_canc AFTER UPDATE OF cancelada ON ventas WHEN NEW.cancelada = 1 AND OLD.cancelada = 0
+    BEGIN UPDATE ventas SET cancelada_por = usuario_actual() WHERE id = NEW.id; END;
+  CREATE TRIGGER tr_abonos_usr AFTER INSERT ON abonos BEGIN UPDATE abonos SET usuario = usuario_actual() WHERE id = NEW.id; END;
+  CREATE TRIGGER tr_abonos_canc AFTER UPDATE OF cancelado ON abonos WHEN NEW.cancelado = 1 AND OLD.cancelado = 0
+    BEGIN UPDATE abonos SET cancelado_por = usuario_actual() WHERE id = NEW.id; END;
+  CREATE TRIGGER tr_gastos_usr AFTER INSERT ON gastos BEGIN UPDATE gastos SET usuario = usuario_actual() WHERE id = NEW.id; END;
+  CREATE TRIGGER tr_gastos_canc AFTER UPDATE OF cancelado ON gastos WHEN NEW.cancelado = 1 AND OLD.cancelado = 0
+    BEGIN UPDATE gastos SET cancelado_por = usuario_actual() WHERE id = NEW.id; END;
+  CREATE TRIGGER tr_mov_usr AFTER INSERT ON movimientos_inv BEGIN UPDATE movimientos_inv SET usuario = usuario_actual() WHERE id = NEW.id; END;
+  CREATE TRIGGER tr_clientes_usr AFTER INSERT ON clientes BEGIN UPDATE clientes SET usuario = usuario_actual() WHERE id = NEW.id; END;
+  CREATE TRIGGER tr_cajas_ins AFTER INSERT ON cajas BEGIN UPDATE cajas SET usuario = usuario_actual() WHERE fecha = NEW.fecha; END;
+  CREATE TRIGGER tr_cajas_upd AFTER UPDATE OF fondo, contado ON cajas BEGIN UPDATE cajas SET usuario = usuario_actual() WHERE fecha = NEW.fecha; END;
+  `,
 ];
 
 function migrar() {
@@ -163,4 +205,4 @@ function respaldoDelDia() {
   }
 }
 
-module.exports = { db, DATA_DIR, DB_FILE, BACKUP_DIR, respaldar, respaldoDelDia };
+module.exports = { setUsuario, db, DATA_DIR, DB_FILE, BACKUP_DIR, respaldar, respaldoDelDia };
