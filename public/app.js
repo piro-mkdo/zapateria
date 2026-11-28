@@ -147,7 +147,7 @@ rutas.inicio = async () => {
     ? `<div class="panel caja-estado aviso-caja"><div><b>🔓 La caja de hoy no se ha abierto</b><div class="chico suave">Indiquen con cuánto efectivo empiezan el día.</div></div><button class="prim" data-abrir>Abrir caja</button></div>`
     : cj.contado === null
       ? `<div class="panel caja-estado"><div><b>🟢 Caja abierta</b> por ${esc(cj.abrio || '—')} a las ${cj.abierta.slice(11, 16)} con ${$m(cj.fondo)}</div><button class="prim" data-cerrar-caja>🔒 Cerrar caja (corte)</button></div>`
-      : `<div class="panel caja-estado"><div><b>🔒 Caja cerrada</b>${cj.cerro ? ` por ${esc(cj.cerro)}` : ''} a las ${(cj.cerrada || '').slice(11, 16)}</div><a class="btn" href="#/corte">Ver corte</a></div>`;
+      : `<div class="panel caja-estado"><div><b>🔒 Caja cerrada</b>${cj.cerro ? ` por ${esc(cj.cerro)}` : ''} a las ${(cj.cerrada || '').slice(11, 16)}</div><div class="fila"><button class="solo-enc" data-reabrir>🔓 Reabrir caja</button><a class="btn" href="#/corte">Ver corte</a></div></div>`;
   app.innerHTML = `
     <h1>Hola, ${esc(USR?.nombre || '')} 👋</h1>
     ${d.sinCerrar.map((f) => `<div class="panel caja-estado aviso-caja"><div>⚠️ <b>El ${DIAS[new Date(f + 'T12:00').getDay()]} ${fFecha(f, false)} no se cerró la caja.</b> <span class="chico suave">Capturen lo que contaron ese día.</span></div><a class="btn" href="#/corte/${f}">Ir a ese corte</a></div>`).join('')}
@@ -175,6 +175,7 @@ rutas.inicio = async () => {
   $$('[data-ir]').forEach((el) => el.onclick = () => location.hash = el.dataset.ir);
   $('[data-abrir]')?.addEventListener('click', () => abrirCaja(() => rutas.inicio()));
   $('[data-cerrar-caja]')?.addEventListener('click', () => cerrarCaja(isoDia(), () => { location.hash = '#/corte'; }));
+  $('[data-reabrir]')?.addEventListener('click', () => reabrirCaja(isoDia(), () => rutas.inicio()));
   $$('tr[data-cliente]').forEach((tr) => tr.onclick = () => location.hash = '#/cliente/' + tr.dataset.cliente);
   $('[data-abono]').onclick = () => {
     const caja = abrirModal('<h2>Registrar abono</h2><p class="suave">¿Quién va a abonar?</p><div data-bc></div><div class="fila fin" style="margin-top:14px"><button data-cerrar>Cancelar</button></div>');
@@ -374,6 +375,53 @@ async function cobrar() {
   } catch (e) { err(e); btn.disabled = false; }
 }
 
+// ---------- WhatsApp ----------
+async function copiarTexto(t) {
+  try { await navigator.clipboard.writeText(t); }
+  catch {
+    const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+  }
+  aviso('Copiado. Pégalo en WhatsApp con Ctrl + V');
+}
+function telWhats(tel) {
+  const d = String(tel || '').replace(/\D/g, '');
+  if (d.length === 10) return '52' + d;
+  if (d.length === 12 && d.startsWith('52')) return d;
+  if (d.length === 13 && d.startsWith('521')) return '52' + d.slice(3);
+  return null;
+}
+function abrirWhats(tel, t) {
+  const n = telWhats(tel);
+  if (!n) return aviso('El teléfono del cliente no es válido (deben ser 10 números)', true);
+  window.open(`https://wa.me/${n}?text=${encodeURIComponent(t)}`, '_blank');
+}
+function botonesWhats(tel) {
+  return `<button data-copiar-wa>📋 Copiar para WhatsApp</button>${telWhats(tel) ? '<button data-enviar-wa class="verde">💬 Enviar por WhatsApp</button>' : ''}`;
+}
+function conectarWhats(caja, tel, texto) {
+  caja.querySelector('[data-copiar-wa]')?.addEventListener('click', () => copiarTexto(texto()));
+  caja.querySelector('[data-enviar-wa]')?.addEventListener('click', () => abrirWhats(tel, texto()));
+}
+function textoNota(v) {
+  const L = [];
+  L.push(`*ZAPATERÍA* · Nota #${v.id}`, fFecha(v.fecha));
+  if (v.cliente) L.push(`Cliente: ${v.cliente}`);
+  L.push('');
+  v.items.forEach((i) => L.push(`• ${i.cantidad} ${i.descripcion}${i.talla ? ' talla ' + i.talla : ''}: ${$m(i.importe)}`));
+  L.push('');
+  if (v.descuento > 0) L.push(`Subtotal: ${$m(v.subtotal)}`, `Descuento: -${$m(v.descuento)}`);
+  L.push(`*TOTAL: ${$m(v.total)}*`);
+  if (v.tipo === 'contado') L.push(`Pagado (${METODOS[v.metodo]})`);
+  else {
+    L.push(`Crédito · Enganche: ${$m(v.pago_inicial)}`, `Resta de esta compra: ${$m(v.total - v.pago_inicial)}`);
+    if (v.saldo_cliente != null) L.push(`*Saldo total pendiente: ${$m(v.saldo_cliente)}*`);
+  }
+  if (v.cancelada) L.push('', '*** NOTA CANCELADA ***');
+  L.push('', '¡Gracias por su compra! 👞');
+  return L.join('\n');
+}
+
 function htmlNota(v) {
   return `<div class="nota">
     <div style="text-align:center"><b style="font-size:16px">ZAPATERÍA</b><br>Nota #${v.id}<br>${fFecha(v.fecha)}</div><hr>
@@ -393,12 +441,14 @@ function mostrarVenta(v, { recienHecha = false, cambio = null, alCambiar } = {})
     <div class="fila fin no-imprimir" style="margin-top:16px">
       ${!recienHecha && !v.cancelada && v.tipo !== 'adeudo' ? '<button class="peligro solo-enc" data-cancelar>Cancelar venta</button>' : ''}
       ${v.cliente_id ? `<a class="btn" href="#/cliente/${v.cliente_id}" data-x2>Ver cliente</a>` : ''}
+      ${botonesWhats(v.cliente_tel)}
       <button data-imprimir>🖨️ Imprimir nota</button>
       <button class="prim" data-x>Listo</button>
     </div>`);
   caja.querySelector('[data-x]').onclick = cerrarModal;
   caja.querySelector('[data-x2]')?.addEventListener('click', cerrarModal);
   caja.querySelector('[data-imprimir]').onclick = () => window.print();
+  conectarWhats(caja, v.cliente_tel, () => textoNota(v));
   caja.querySelector('[data-cancelar]')?.addEventListener('click', async () => {
     if (!(await confirmar(`Se cancelará la venta #${v.id} por ${$m(v.total)}. Los zapatos regresan al inventario${v.tipo === 'credito' ? ' y se le quita el cargo al cliente' : ''}. Si pagó algo en ese momento, devuélveselo.`, 'Sí, cancelar venta'))) return;
     try { await POST(`/api/ventas/${v.id}/cancelar`); aviso('Venta cancelada'); alCambiar ? alCambiar() : navegar(); } catch (e) { err(e); }
@@ -511,6 +561,7 @@ rutas.cliente = async (id) => {
       <button id="adeudo" class="solo-enc">📒 Agregar saldo del cuaderno</button>
       <button id="editar">✏️ Editar datos</button>
       <button id="imprimir">🖨️ Estado de cuenta</button>
+      ${botonesWhats(c.telefono)}
       ${c.saldo <= 0 ? '<button class="peligro solo-enc" id="baja">Dar de baja</button>' : ''}
     </div>
     <div class="panel">
@@ -539,6 +590,15 @@ rutas.cliente = async (id) => {
   $('#fiar').onclick = () => { carrito.cliente = { id: c.id, nombre: c.nombre, saldo: c.saldo }; carrito.tipo = 'credito'; location.hash = '#/vender'; };
   $('#editar').onclick = () => formCliente(c, recargar);
   $('#imprimir').onclick = imprimirPagina;
+  conectarWhats(app, c.telefono, () => {
+    const abonos = c.movimientos.filter((m) => m.clase !== 'cargo' && !m.cancelado);
+    const ult = abonos[abonos.length - 1];
+    const L = [`Hola ${c.nombre} 👋`, 'Te compartimos tu estado de cuenta en la *Zapatería*:', ''];
+    L.push(c.saldo > 0 ? `*Saldo pendiente: ${$m(c.saldo)}*` : c.saldo < 0 ? `*Saldo a tu favor: ${$m(-c.saldo)}*` : '*Tu cuenta está liquidada* ✅');
+    if (ult) L.push(`Último abono: ${$m(ult.monto)} el ${fFecha(ult.fecha, false)}`);
+    L.push('', '¡Gracias por tu preferencia!');
+    return L.join('\n');
+  });
   $('#baja')?.addEventListener('click', async () => {
     if (!(await confirmar(`${esc(c.nombre)} ya no aparecerá en la lista de clientes.`, 'Dar de baja'))) return;
     try { await POST(`/api/clientes/${c.id}/baja`); location.hash = '#/clientes'; } catch (e) { err(e); }
@@ -780,7 +840,7 @@ rutas.corte = async (fechaParam) => {
   const fila = (etq, g) => `<tr><td>${etq}</td>${Object.keys(METODOS).map((m) => `<td class="num">${$m(g[m])}</td>`).join('')}<td class="num"><b>${$m(Object.values(g).reduce((s, x) => s + x, 0))}</b></td></tr>`;
   app.innerHTML = `
     <div class="entre"><h1>Corte del día</h1>
-      <div class="fila no-imprimir"><input type="date" id="fecha" value="${fecha}" max="${isoDia()}"><button id="imprimir">🖨️ Imprimir corte</button></div></div>
+      <div class="fila no-imprimir"><input type="date" id="fecha" value="${fecha}" max="${isoDia()}">${K.contado !== null ? '<button class="solo-enc" id="reabrir">🔓 Reabrir caja</button>' : ''}<button id="imprimir">🖨️ Imprimir corte</button></div></div>
     <p class="suave" style="margin-top:-10px">${DIAS[new Date(fecha + 'T12:00').getDay()]} ${fFecha(fecha, false)}
       ${K.abierta ? ` · abrió ${esc(K.abrio || '—')} a las ${K.abierta.slice(11, 16)}` : ' · <b class="rojo">la caja no se abrió</b>'}${K.cerrada ? ` · cerró${K.cerro ? ` ${esc(K.cerro)}` : ''} a las ${K.cerrada.slice(11, 16)}` : ''}</p>
     <div class="tarjetas" ${ciego ? 'style="display:none"' : ''}>
@@ -835,6 +895,7 @@ rutas.corte = async (fechaParam) => {
   };
   $('#fondo').onclick = () => capturarCaja('fondo', 'Fondo de caja', 'Efectivo con el que abrieron la caja este día (el cambio).', K.fondo || '');
   $('#contado').onclick = () => cerrarCaja(fecha, recargar, K.contado);
+  $('#reabrir')?.addEventListener('click', () => reabrirCaja(fecha, recargar));
   $('#gasto').onclick = () => {
     const caja = abrirModal(`<h2>Gasto o salida de caja</h2><form class="form">
       <label style="grid-column:1/-1">Concepto<input name="concepto" required placeholder="Comida, luz, pago a proveedor, retiro…"></label>
@@ -949,6 +1010,10 @@ function abrirCaja(alTerminar, opcional = false) {
     e.preventDefault();
     try { await POST('/api/corte/caja', { fecha: isoDia(), fondo: e.target.monto.value }); cerrarModal(); aviso('Caja abierta'); alTerminar && alTerminar(); } catch (ex) { err(ex); }
   };
+}
+async function reabrirCaja(fecha, alTerminar) {
+  if (!(await confirmar('Se borra el conteo de efectivo y la caja vuelve a quedar abierta. Después tendrán que contar y cerrar otra vez.', 'Reabrir caja'))) return;
+  try { await POST('/api/corte/caja', { fecha, contado: null }); aviso('Caja reabierta'); alTerminar && alTerminar(); } catch (e) { err(e); }
 }
 function cerrarCaja(fecha, alTerminar, valor = null) {
   const caja = abrirModal(`<h2>🔒 Cerrar caja</h2><form class="form">

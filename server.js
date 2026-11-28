@@ -584,7 +584,7 @@ app.post('/api/ventas', h((req) => {
 
 function obtenerVenta(id) {
   const v = db.prepare(`
-    SELECT v.*, c.nombre AS cliente FROM ventas v LEFT JOIN clientes c ON c.id=v.cliente_id WHERE v.id=?
+    SELECT v.*, c.nombre AS cliente, c.telefono AS cliente_tel FROM ventas v LEFT JOIN clientes c ON c.id=v.cliente_id WHERE v.id=?
   `).get(id);
   if (!v) return null;
   v.items = db.prepare('SELECT * FROM venta_items WHERE venta_id=? ORDER BY id').all(id);
