@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zapatería</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👞</text></svg>">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <aside class="menu">
+    <div class="marca">👞 Zapatería</div>
+    <nav>
+      <a href="#/inicio" data-ruta="inicio">🏠 Inicio</a>
+      <a href="#/vender" data-ruta="vender">🛒 Vender</a>
+      <a href="#/clientes" data-ruta="clientes">👥 Clientes y fiados</a>
+      <a href="#/inventario" data-ruta="inventario">📦 Inventario</a>
+      <a href="#/ventas" data-ruta="ventas">🧾 Ventas</a>
+      <a href="#/corte" data-ruta="corte">💵 Corte del día</a>
+      <a href="#/reportes" data-ruta="reportes">📊 Reportes</a>
+      <a href="#/respaldos" data-ruta="respaldos">💾 Respaldos</a>
+    </nav>
+    <div class="reloj" id="reloj"></div>
+  </aside>
+  <main id="app"></main>
+  <div id="modal" class="modal oculto"><div class="modal-caja" id="modal-caja"></div></div>
+  <div id="aviso" class="aviso oculto"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
