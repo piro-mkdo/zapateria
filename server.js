@@ -236,6 +236,7 @@ app.get('/api/inicio', h(() => {
   const bajos = db.prepare(`
     SELECT COUNT(*) n FROM variantes v JOIN productos p ON p.id=v.producto_id
     WHERE p.activo=1 AND v.existencia <= 0
+      AND EXISTS (SELECT 1 FROM movimientos_inv m WHERE m.variante_id=v.id AND m.cantidad>0)
   `).get().n;
   const piezas = db.prepare(`
     SELECT COALESCE(SUM(v.existencia),0) n FROM variantes v JOIN productos p ON p.id=v.producto_id WHERE p.activo=1
@@ -790,7 +791,9 @@ app.get('/api/reportes', h((req) => {
   const agotados = db.prepare(`
     SELECT p.id, p.marca, p.modelo, p.color, v.talla, v.existencia
     FROM variantes v JOIN productos p ON p.id=v.producto_id
-    WHERE p.activo=1 AND v.existencia <= 0 ORDER BY p.marca, p.modelo, v.talla
+    WHERE p.activo=1 AND v.existencia <= 0
+      AND EXISTS (SELECT 1 FROM movimientos_inv m WHERE m.variante_id=v.id AND m.cantidad>0)
+    ORDER BY p.marca, p.modelo, v.talla
   `).all();
   const valorInv = db.prepare(`
     SELECT COALESCE(SUM(v.existencia * p.costo),0) AS costo, COALESCE(SUM(v.existencia * p.precio),0) AS venta, COALESCE(SUM(v.existencia),0) AS piezas

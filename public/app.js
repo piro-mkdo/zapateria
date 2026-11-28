@@ -147,7 +147,7 @@ rutas.inicio = async () => {
     ? `<div class="panel caja-estado aviso-caja"><div><b>🔓 La caja de hoy no se ha abierto</b><div class="chico suave">Indiquen con cuánto efectivo empiezan el día.</div></div><button class="prim" data-abrir>Abrir caja</button></div>`
     : cj.contado === null
       ? `<div class="panel caja-estado"><div><b>🟢 Caja abierta</b> por ${esc(cj.abrio || '—')} a las ${cj.abierta.slice(11, 16)} con ${$m(cj.fondo)}</div><button class="prim" data-cerrar-caja>🔒 Cerrar caja (corte)</button></div>`
-      : `<div class="panel caja-estado"><div><b>🔒 Caja cerrada</b> por ${esc(cj.cerro || '—')} a las ${(cj.cerrada || '').slice(11, 16)}</div><a class="btn" href="#/corte">Ver corte</a></div>`;
+      : `<div class="panel caja-estado"><div><b>🔒 Caja cerrada</b>${cj.cerro ? ` por ${esc(cj.cerro)}` : ''} a las ${(cj.cerrada || '').slice(11, 16)}</div><a class="btn" href="#/corte">Ver corte</a></div>`;
   app.innerHTML = `
     <h1>Hola, ${esc(USR?.nombre || '')} 👋</h1>
     ${d.sinCerrar.map((f) => `<div class="panel caja-estado aviso-caja"><div>⚠️ <b>El ${DIAS[new Date(f + 'T12:00').getDay()]} ${fFecha(f, false)} no se cerró la caja.</b> <span class="chico suave">Capturen lo que contaron ese día.</span></div><a class="btn" href="#/corte/${f}">Ir a ese corte</a></div>`).join('')}
@@ -165,7 +165,7 @@ rutas.inicio = async () => {
     </div>
     <div class="tarjetas">
       <div class="tarjeta clic" data-ir="#/inventario"><div class="etq">Pares en inventario</div><div class="num">${d.piezas}</div>
-        ${d.agotados ? `<div class="chico rojo">${d.agotados} tallas agotadas</div>` : ''}</div>
+        ${d.agotados ? `<div class="chico rojo">${d.agotados} ${d.agotados === 1 ? 'talla se agotó' : 'tallas se agotaron'}</div>` : ''}</div>
     </div>
     <div class="panel">
       <div class="entre"><h2>Quién debe más</h2><a href="#/clientes?deudores" class="chico">Ver todos</a></div>
@@ -782,7 +782,7 @@ rutas.corte = async (fechaParam) => {
     <div class="entre"><h1>Corte del día</h1>
       <div class="fila no-imprimir"><input type="date" id="fecha" value="${fecha}" max="${isoDia()}"><button id="imprimir">🖨️ Imprimir corte</button></div></div>
     <p class="suave" style="margin-top:-10px">${DIAS[new Date(fecha + 'T12:00').getDay()]} ${fFecha(fecha, false)}
-      ${K.abierta ? ` · abrió ${esc(K.abrio || '—')} a las ${K.abierta.slice(11, 16)}` : ' · <b class="rojo">la caja no se abrió</b>'}${K.cerrada ? ` · cerró ${esc(K.cerro || '—')} a las ${K.cerrada.slice(11, 16)}` : ''}</p>
+      ${K.abierta ? ` · abrió ${esc(K.abrio || '—')} a las ${K.abierta.slice(11, 16)}` : ' · <b class="rojo">la caja no se abrió</b>'}${K.cerrada ? ` · cerró${K.cerro ? ` ${esc(K.cerro)}` : ''} a las ${K.cerrada.slice(11, 16)}` : ''}</p>
     <div class="tarjetas" ${ciego ? 'style="display:none"' : ''}>
       <div class="tarjeta"><div class="etq">Ventas del día</div><div class="num">${$m(R.venta_total)}</div><div class="chico suave">${R.piezas} pares/artículos · contado ${$m(R.venta_contado)} · fiado ${$m(R.venta_credito)}</div></div>
       <div class="tarjeta"><div class="etq">Dinero que entró</div><div class="num verde-t">${$m(R.ingreso_total)}</div></div>
