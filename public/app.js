@@ -532,6 +532,47 @@ function formCliente(c, alGuardar, nombreInicial = '') {
   };
 }
 
+function textoAbono(c, m) {
+  const antes = m.saldo + m.monto;
+  const L = [`*${NEGOCIO.toUpperCase()}* · Comprobante de abono #${m.id}`, fFecha(m.fecha), `Cliente: ${c.nombre}`];
+  if (m.usuario) L.push(`Le atendió: ${m.usuario}`);
+  L.push('', `Saldo anterior: ${$m(antes)}`, `− Abono (${METODOS[m.metodo]}): ${$m(m.monto)}`,
+    m.saldo > 0 ? `*= Saldo pendiente: ${$m(m.saldo)}*` : '*= Cuenta liquidada* ✅');
+  if (!m.cancelado && c.saldo !== m.saldo) L.push(`(Saldo al día de hoy: ${$m(c.saldo)})`);
+  if (m.cancelado) L.push('', '*** ABONO CANCELADO ***');
+  L.push('', '¡Gracias por su pago! 👞');
+  return L.join('\n');
+}
+function mostrarAbono(c, m, recien = false) {
+  const antes = m.saldo + m.monto;
+  const caja = abrirModal(`
+    ${recien ? `<h2 class="verde-t">✔ Abono registrado</h2>` : `<h2>Abono #${m.id}</h2>`}
+    <div class="nota">
+      <div style="text-align:center"><b style="font-size:16px">${NEGOCIO.toUpperCase()}</b><br>Comprobante de abono #${m.id}<br>${fFecha(m.fecha)}</div><hr>
+      Cliente: ${esc(c.nombre)}<br>${m.usuario ? `Atendió: ${esc(m.usuario)}<br>` : ''}<hr>
+      <table>
+        <tr><td>Saldo anterior</td><td style="text-align:right">${$m(antes)}</td></tr>
+        <tr><td>− Abono (${METODOS[m.metodo]})</td><td style="text-align:right">${$m(m.monto)}</td></tr>
+        <tr><td><b>= ${m.saldo > 0 ? 'Saldo pendiente' : 'Cuenta liquidada'}</b></td><td style="text-align:right"><b>${$m(m.saldo)}</b></td></tr>
+      </table>
+      ${!m.cancelado && c.saldo !== m.saldo ? `<div class="chico">Saldo al día de hoy: ${$m(c.saldo)}</div>` : ''}
+      ${m.cancelado ? '<br><b>*** CANCELADO ***</b>' : ''}
+      <hr><div style="text-align:center">¡Gracias por su pago!</div></div>
+    <div class="fila fin no-imprimir" style="margin-top:16px">
+      ${botonesWhats(c.telefono)}
+      <button data-imprimir>🖨️ Imprimir</button>
+      <button class="prim" data-x>Listo</button>
+    </div>`);
+  caja.querySelector('[data-x]').onclick = cerrarModal;
+  caja.querySelector('[data-imprimir]').onclick = () => window.print();
+  conectarWhats(caja, c.telefono, () => textoAbono(c, m));
+}
+async function verAbono(clienteId, abonoId, recien = false) {
+  const c = await GET('/api/clientes/' + clienteId);
+  const m = c.movimientos.find((x) => x.clase === 'abono' && x.id === Number(abonoId));
+  if (m) mostrarAbono(c, m, recien);
+}
+
 function formAbono(c, alGuardar) {
   const caja = abrirModal(`
     <h2>Abono de ${esc(c.nombre)}</h2>
@@ -556,7 +597,8 @@ function formAbono(c, alGuardar) {
     try {
       const r = await POST('/api/abonos', { ...f, cliente_id: c.id });
       cerrarModal(); aviso(r.saldo > 0 ? `Abono registrado. Ahora debe ${$m(r.saldo)}` : '¡Cuenta liquidada! 🎉');
-      alGuardar && alGuardar(r);
+      alGuardar && await alGuardar(r);
+      await verAbono(c.id, r.id, true);
     } catch (ex) { err(ex); }
   };
 }
@@ -592,7 +634,7 @@ rutas.cliente = async (id) => {
         <tr class="${m.cancelado ? 'cancelado' : ''}">
           <td>${fFecha(m.fecha)}</td><td>💰 Abono (${METODOS[m.metodo]})${m.notas ? ' · ' + esc(m.notas) : ''}${quien(m.usuario)}</td>
           <td></td><td class="num verde-t">${$m(m.monto)}</td><td class="num">${m.cancelado ? '' : $m(m.saldo)}</td>
-          <td class="no-imprimir">${!m.cancelado ? `<button class="chico peligro solo-enc" data-canc-abono="${m.id}">Cancelar</button>` : ''}</td>
+          <td class="no-imprimir"><button class="chico" data-ver-abono="${m.id}">Ver</button> ${!m.cancelado ? `<button class="chico peligro solo-enc" data-canc-abono="${m.id}">Cancelar</button>` : ''}</td>
         </tr>`).join('')}
       </tbody></table>` : '<div class="vacio">Sin movimientos a crédito.</div>'}
     </div>
@@ -604,12 +646,26 @@ rutas.cliente = async (id) => {
   $('#fiar').onclick = () => { carrito.cliente = { id: c.id, nombre: c.nombre, saldo: c.saldo }; carrito.tipo = 'credito'; location.hash = '#/vender'; };
   $('#editar').onclick = () => formCliente(c, recargar);
   $('#imprimir').onclick = imprimirPagina;
+  $$('[data-ver-abono]').forEach((b) => b.onclick = () => mostrarAbono(c, c.movimientos.find((x) => x.clase === 'abono' && x.id === Number(b.dataset.verAbono))));
   conectarWhats(app, c.telefono, () => {
-    const abonos = c.movimientos.filter((m) => m.clase !== 'cargo' && !m.cancelado);
-    const ult = abonos[abonos.length - 1];
+    const movs = c.movimientos.filter((m) => !m.cancelado);   // vienen del más nuevo al más viejo
+    const ultimos = movs.slice(0, 10).reverse();
     const L = [`Hola ${c.nombre} 👋`, `Te compartimos tu estado de cuenta en *${NEGOCIO}*:`, ''];
+    if (ultimos.length) {
+      if (movs.length > ultimos.length) L.push(`Saldo anterior: ${$m(ultimos[0].clase === 'cargo' ? ultimos[0].saldo - (ultimos[0].total - ultimos[0].pago_inicial) : ultimos[0].saldo + ultimos[0].monto)}`);
+      ultimos.forEach((m) => {
+        const f = fFecha(m.fecha, false);
+        if (m.clase === 'cargo') {
+          const art = m.tipo === 'adeudo' ? m.notas : m.items.map((i) => i.descripcion + (i.talla ? ' talla ' + i.talla : '')).join(', ');
+          L.push(`🛒 ${f} · ${m.tipo === 'adeudo' ? art : 'Compra: ' + art}`);
+          L.push(m.pago_inicial > 0 ? `   +${$m(m.total)} − enganche ${$m(m.pago_inicial)} → saldo ${$m(m.saldo)}` : `   +${$m(m.total)} → saldo ${$m(m.saldo)}`);
+        } else {
+          L.push(`💰 ${f} · Abono (${METODOS[m.metodo]})`, `   −${$m(m.monto)} → saldo ${$m(m.saldo)}`);
+        }
+      });
+      L.push('');
+    }
     L.push(c.saldo > 0 ? `*Saldo pendiente: ${$m(c.saldo)}*` : c.saldo < 0 ? `*Saldo a tu favor: ${$m(-c.saldo)}*` : '*Tu cuenta está liquidada* ✅');
-    if (ult) L.push(`Último abono: ${$m(ult.monto)} el ${fFecha(ult.fecha, false)}`);
     L.push('', '¡Gracias por tu preferencia!');
     return L.join('\n');
   });
