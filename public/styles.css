@@ -171,3 +171,16 @@ body.apoyo .solo-enc { display: none !important; }
 
 .nota-logo { width: 110px; height: 110px; margin-bottom: 4px; }
 .logo-entrar { width: 220px; height: 220px; display: block; margin: 0 auto 10px; }
+
+/* ---------- estado de cuenta: columnas separadas y con color ---------- */
+table.edo { border-collapse: collapse; }
+table.edo th:nth-child(n+2):nth-child(-n+5), table.edo td:nth-child(n+2):nth-child(-n+5) { border-left: 1px solid #d6ccbb; }
+table.edo th:nth-child(5), table.edo td:nth-child(5) { border-right: 1px solid #d6ccbb; }
+table.edo td:nth-child(3), table.edo th:nth-child(3) { background: #fbecec; }
+table.edo td:nth-child(3) { color: #a33a2e; }
+table.edo th:nth-child(3) { color: #a33a2e; }
+table.edo td:nth-child(4), table.edo th:nth-child(4) { background: #eaf5eb; }
+table.edo th:nth-child(4) { color: #2e7d32; }
+table.edo td:nth-child(5), table.edo th:nth-child(5) { background: #f1eee8; font-weight: 700; }
+table.edo tr.cancelado td { background: transparent; }
+@media print { table.edo td, table.edo th { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }

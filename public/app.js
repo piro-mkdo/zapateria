@@ -442,12 +442,14 @@ async function imagenComprobante(texto) {
 const MAX_MOVS_IMG = 15;
 async function imagenEstadoCuenta(c) {
   const logo = await cargarLogo();
-  const W = 900, M = 36, LOGO = 170;
+  const W = 1000, M = 36, LOGO = 170;
   const F = (px, neg) => `${neg ? 'bold ' : ''}${px}px "Ubuntu", "DejaVu Sans", Arial, sans-serif`;
   const g0 = document.createElement('canvas').getContext('2d');
   // Columnas: fecha | concepto | cargo | abono | saldo
-  const X = { fecha: M, concepto: M + 168, cargo: W - M - 250, abono: W - M - 125, saldo: W - M };
-  const anchoConcepto = X.cargo - 120 - X.concepto;
+  const X = { fecha: M, concepto: M + 172, cargo: W - M - 290, abono: W - M - 150, saldo: W - M };
+  // Divisiones entre columnas (donde va la raya vertical)
+  const B = { izq: M - 10, concepto: X.concepto - 12, cargo: X.cargo - 128, abono: X.cargo + 12, saldo: X.abono + 12, der: W - M + 10 };
+  const anchoConcepto = B.cargo - 14 - X.concepto;
   const partir = (t, px) => {
     g0.font = F(px); const out = []; let l = '';
     for (const w of String(t).split(' ')) {
@@ -463,17 +465,17 @@ async function imagenEstadoCuenta(c) {
       const desc = m.tipo === 'adeudo' ? m.notas || 'Saldo anterior'
         : `Compra #${m.id}: ` + m.items.map((i) => i.descripcion + (i.talla ? ' talla ' + i.talla : '') + (i.cantidad > 1 ? ' x' + i.cantidad : '')).join(', ');
       return { fecha: fFecha(m.fecha, false), lineas: partir(desc, 22),
-        sub: m.pago_inicial > 0 ? `Total ${$m(m.total)} − enganche ${$m(m.pago_inicial)}` : '',
+        sub: m.pago_inicial > 0 ? partir(`Total ${$m(m.total)} − enganche ${$m(m.pago_inicial)}`, 18) : [],
         cargo: $m(m.total - m.pago_inicial), abono: '', saldo: $m(m.saldo) };
     }
-    return { fecha: fFecha(m.fecha, false), lineas: partir(`Abono (${METODOS[m.metodo]})`, 22), sub: '', cargo: '', abono: $m(m.monto), saldo: $m(m.saldo) };
+    return { fecha: fFecha(m.fecha, false), lineas: partir(`Abono (${METODOS[m.metodo]})`, 22), sub: [], cargo: '', abono: $m(m.monto), saldo: $m(m.saldo) };
   });
   if (movs.length > vis.length) {
     const u = vis[vis.length - 1];
     const ant = u.clase === 'cargo' ? u.saldo - (u.total - u.pago_inicial) : u.saldo + u.monto;
-    filas.push({ fecha: '', lineas: ['Saldo anterior'], sub: '', cargo: '', abono: '', saldo: $m(ant), gris: true });
+    filas.push({ fecha: '', lineas: ['Saldo anterior'], sub: [], cargo: '', abono: '', saldo: $m(ant), gris: true });
   }
-  filas.forEach((f) => { f.alto = 18 + f.lineas.length * 30 + (f.sub ? 26 : 0); });
+  filas.forEach((f) => { f.alto = 18 + f.lineas.length * 30 + f.sub.length * 24; });
   const ENC = M + LOGO + 95, CAB = 44;
   const H = ENC + CAB + filas.reduce((s, f) => s + f.alto, 0) + (filas.length ? 0 : 60) + 110;
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
@@ -489,12 +491,21 @@ async function imagenEstadoCuenta(c) {
   g.textAlign = 'left'; g.fillStyle = '#222'; g.font = F(32, true);
   g.fillText(c.nombre, M, M + LOGO + 60);
   // Cabecera de la tabla
+  // Fondos de color por columna y rayas verticales
+  const finTabla = ENC + CAB + filas.reduce((s2, f) => s2 + f.alto, 0) + (filas.length ? 0 : 60);
+  [[B.cargo, B.abono, '#fbecec'], [B.abono, B.saldo, '#eaf5eb'], [B.saldo, B.der, '#f1eee8']].forEach(([a, b2, col]) => {
+    g.fillStyle = col; g.fillRect(a, ENC, b2 - a, finTabla - ENC);
+  });
+  g.fillStyle = '#f6f2ea'; g.fillRect(B.izq, ENC, B.cargo - B.izq, CAB);
+  g.strokeStyle = '#c9bfae'; g.lineWidth = 1.5;
+  [B.concepto, B.cargo, B.abono, B.saldo].forEach((x) => { g.beginPath(); g.moveTo(x, ENC); g.lineTo(x, finTabla); g.stroke(); });
+  g.fillStyle = '#222';
   let y = ENC;
   g.font = F(18, true); g.fillStyle = '#444';
   g.fillText('FECHA', X.fecha, y + 28); g.fillText('CONCEPTO', X.concepto, y + 28);
-  g.textAlign = 'right'; g.fillText('CARGO', X.cargo, y + 28); g.fillText('ABONO', X.abono, y + 28); g.fillText('SALDO', X.saldo, y + 28);
+  g.textAlign = 'right'; g.fillStyle = '#a33a2e'; g.fillText('CARGO', X.cargo, y + 28); g.fillStyle = '#2e7d32'; g.fillText('ABONO', X.abono, y + 28); g.fillStyle = '#444'; g.fillText('SALDO', X.saldo, y + 28);
   y += CAB;
-  const raya = (yy, color = '#ddd5c8', ancho = 2) => { g.strokeStyle = color; g.lineWidth = ancho; g.beginPath(); g.moveTo(M, yy); g.lineTo(W - M, yy); g.stroke(); };
+  const raya = (yy, color = '#ddd5c8', ancho = 2) => { g.strokeStyle = color; g.lineWidth = ancho; g.beginPath(); g.moveTo(B.izq, yy); g.lineTo(B.der, yy); g.stroke(); };
   raya(y);
   if (!filas.length) { g.textAlign = 'left'; g.font = F(22); g.fillStyle = '#666'; g.fillText('Sin movimientos.', X.concepto, y + 40); y += 60; }
   for (const f of filas) {
@@ -502,11 +513,11 @@ async function imagenEstadoCuenta(c) {
     g.textAlign = 'left'; g.font = F(22); g.fillStyle = f.gris ? '#777' : '#222';
     g.fillText(f.fecha, X.fecha, base);
     f.lineas.forEach((l, i) => g.fillText(l, X.concepto, base + i * 30));
-    if (f.sub) { g.font = F(18); g.fillStyle = '#666'; g.fillText(f.sub, X.concepto, base + f.lineas.length * 30 - 4); }
+    g.font = F(18); g.fillStyle = '#666'; f.sub.forEach((l, i) => g.fillText(l, X.concepto, base + f.lineas.length * 30 - 4 + i * 24));
     g.textAlign = 'right'; g.font = F(22);
-    g.fillStyle = '#222'; g.fillText(f.cargo, X.cargo, base);
+    g.fillStyle = '#a33a2e'; g.fillText(f.cargo, X.cargo, base);
     g.fillStyle = '#2e7d32'; g.fillText(f.abono, X.abono, base);
-    g.fillStyle = f.gris ? '#777' : '#222'; g.fillText(f.saldo, X.saldo, base);
+    g.font = F(22, !f.gris); g.fillStyle = f.gris ? '#777' : '#222'; g.fillText(f.saldo, X.saldo, base);
     y += f.alto; raya(y, '#eee8de', 1.5);
   }
   // Pie
@@ -747,7 +758,7 @@ rutas.cliente = async (id) => {
     </div>
     <div class="panel">
       <h2>Movimientos</h2>
-      ${c.movimientos.length ? `<table><thead><tr><th>Fecha</th><th>Concepto</th><th class="num">Cargo</th><th class="num">Abono</th><th class="num">Saldo</th><th class="no-imprimir"></th></tr></thead><tbody>
+      ${c.movimientos.length ? `<table class="edo"><thead><tr><th>Fecha</th><th>Concepto</th><th class="num">Cargo</th><th class="num">Abono</th><th class="num">Saldo</th><th class="no-imprimir"></th></tr></thead><tbody>
       ${c.movimientos.map((m) => m.clase === 'cargo' ? `
         <tr class="${m.cancelado ? 'cancelado' : ''}">
           <td>${fFecha(m.fecha)}</td>

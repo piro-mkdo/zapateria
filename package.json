@@ -1,6 +1,6 @@
 {
   "name": "zapateria",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Sistema local para administrar la zapatería: ventas, fiados, abonos, inventario por talla y corte del día",
   "main": "server.js",
   "private": true,
