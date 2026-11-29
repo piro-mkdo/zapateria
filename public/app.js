@@ -1367,7 +1367,10 @@ rutas.usuarios = async () => {
 let USR = null;
 function aplicarUsuario() {
   document.body.classList.toggle('apoyo', !!USR && !USR.encargado);
-  $('#usuario').innerHTML = USR ? `<div class="usr-nombre">👤 ${esc(USR.nombre)}</div>
+  // Foto opcional: public/fotos/<nombre sin acentos, minúsculas>.png (ej. martin.png)
+  const slug = USR ? USR.nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-') : '';
+  $('#usuario').innerHTML = USR ? `<img class="usr-foto" src="fotos/${slug}.png" alt="" onerror="this.remove()">
+    <div class="usr-nombre">👤 ${esc(USR.nombre)}</div>
     <button class="chico" id="cambiarUsr">Cambiar usuario</button> <button class="chico" id="miNip" title="Cambiar mi NIP">🔑</button>` : '';
   if (!USR) return;
   $('#cambiarUsr').onclick = async () => { try { await POST('/api/sesion/salir'); } catch {} USR = null; pantallaEntrar(); };
