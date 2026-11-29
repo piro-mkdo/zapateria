@@ -27,6 +27,7 @@ const quien = (u) => (u ? ` <span class="quien">· ${esc(u)}</span>` : '');
 const METODOS = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
 const opcionesMetodo = (sel = 'efectivo') => Object.entries(METODOS).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v}</option>`).join('');
 const ordenTalla = (a, b) => (parseFloat(a) - parseFloat(b)) || String(a).localeCompare(String(b));
+const masDias = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return isoDia(d); };
 function diasDesde(s) {
   if (!s) return null;
   const d = new Date(s.replace(' ', 'T'));
@@ -101,7 +102,7 @@ async function navegar() {
   const hash = location.hash.replace(/^#\/?/, '') || 'inicio';
   const [nombreCrudo, ...params] = hash.split('/');
   const nombre = nombreCrudo.split('?')[0];
-  $$('.menu a').forEach((a) => a.classList.toggle('activo', a.dataset.ruta === nombre || (nombre === 'cliente' && a.dataset.ruta === 'clientes') || (nombre === 'producto' && a.dataset.ruta === 'inventario')));
+  $$('.menu a').forEach((a) => a.classList.toggle('activo', a.dataset.ruta === nombre || (nombre === 'cliente' && a.dataset.ruta === 'clientes') || (nombre === 'producto' && a.dataset.ruta === 'inventario') || (nombre === 'apartado' && a.dataset.ruta === 'apartados')));
   const vista = rutas[nombre] || rutas.inicio;
   cerrarModal();
   app.innerHTML = '<div class="vacio">Cargando…</div>';
@@ -142,6 +143,7 @@ function buscadorClientes(contenedor, alElegir) {
 // =====================================================================
 rutas.inicio = async () => {
   const [d, deudores] = await Promise.all([GET('/api/inicio'), GET('/api/clientes?deudores=1')]);
+  const ap = d.apartados || { activos: 0, vencidos: 0, por_vencer: 0 };
   const cj = d.caja;
   const estadoCaja = !cj || !cj.abierta
     ? `<div class="panel caja-estado aviso-caja"><div><b>🔓 La caja de hoy no se ha abierto</b><div class="chico suave">Indiquen con cuánto efectivo empiezan el día.</div></div><button class="prim" data-abrir>Abrir caja</button></div>`
@@ -153,9 +155,11 @@ rutas.inicio = async () => {
     ${d.drive && d.drive.conectado && d.drive.diasSin >= 3 ? `<div class="panel caja-estado aviso-caja solo-enc"><div>☁️ <b>${d.drive.diasSin >= 999 ? 'Todavía no se ha subido ningún respaldo a Google Drive.' : `Hace ${d.drive.diasSin} días que no se sube el respaldo a Google Drive.`}</b> <span class="chico suave">Revisen que la laptop tenga internet.</span></div><a class="btn" href="#/respaldos">Ver respaldos</a></div>` : ''}
     ${d.sinCerrar.map((f) => `<div class="panel caja-estado aviso-caja"><div>⚠️ <b>El ${DIAS[new Date(f + 'T12:00').getDay()]} ${fFecha(f, false)} no se cerró la caja.</b> <span class="chico suave">Capturen lo que contaron ese día.</span></div><a class="btn" href="#/corte/${f}">Ir a ese corte</a></div>`).join('')}
     ${estadoCaja}
+    ${ap.vencidos ? `<div class="panel caja-estado aviso-caja"><div>🏷️ <b>${ap.vencidos === 1 ? 'Hay 1 apartado vencido' : `Hay ${ap.vencidos} apartados vencidos`}.</b> <span class="chico suave">Llamen al cliente o decidan si se cancela.</span></div><a class="btn" href="#/apartados">Ver apartados</a></div>` : ''}
     <div class="fila" style="margin-bottom:16px">
       <a class="btn prim" href="#/vender" style="padding:12px 20px;font-size:16px">🛒 Nueva venta</a>
       <button data-abono style="padding:12px 20px;font-size:16px">💰 Registrar abono</button>
+      <a class="btn" href="#/apartados" style="padding:12px 20px;font-size:16px">🏷️ Apartados</a>
       <a class="btn" href="#/corte" style="padding:12px 20px;font-size:16px">💵 Corte del día</a>
     </div>
     <div class="tarjetas solo-enc">
@@ -167,6 +171,8 @@ rutas.inicio = async () => {
     <div class="tarjetas">
       <div class="tarjeta clic" data-ir="#/inventario"><div class="etq">Pares en inventario</div><div class="num">${d.piezas}</div>
         ${d.agotados ? `<div class="chico rojo">${d.agotados} ${d.agotados === 1 ? 'talla se agotó' : 'tallas se agotaron'}</div>` : ''}</div>
+      <div class="tarjeta clic" data-ir="#/apartados"><div class="etq">🏷️ Apartados pendientes</div><div class="num">${ap.activos}</div>
+        ${ap.vencidos ? `<div class="chico rojo">${ap.vencidos} ${ap.vencidos === 1 ? 'vencido' : 'vencidos'}</div>` : ''}${ap.por_vencer ? `<div class="chico" style="color:#8a5f08">${ap.por_vencer} por vencer (3 días)</div>` : ''}</div>
     </div>
     <div class="panel">
       <div class="entre"><h2>Quién debe más</h2><a href="#/clientes?deudores" class="chico">Ver todos</a></div>
@@ -201,8 +207,8 @@ function filaDeudor(c) {
 // =====================================================================
 // VENDER (punto de venta)
 // =====================================================================
-const carrito = { items: [], tipo: 'contado', cliente: null, metodo: 'efectivo', descuento: 0, pago_inicial: 0, recibe: '', notas: '' };
-function vaciarCarrito() { Object.assign(carrito, { items: [], tipo: 'contado', cliente: null, metodo: 'efectivo', descuento: 0, pago_inicial: 0, recibe: '', notas: '' }); }
+const carrito = { items: [], tipo: 'contado', cliente: null, metodo: 'efectivo', descuento: 0, pago_inicial: 0, anticipo: 0, vence: '', recibe: '', notas: '' };
+function vaciarCarrito() { Object.assign(carrito, { items: [], tipo: 'contado', cliente: null, metodo: 'efectivo', descuento: 0, pago_inicial: 0, anticipo: 0, vence: '', recibe: '', notas: '' }); }
 const subtotalCarrito = () => r2(carrito.items.reduce((s, i) => s + i.cantidad * i.precio, 0));
 const totalCarrito = () => r2(subtotalCarrito() - (Number(carrito.descuento) || 0));
 
@@ -284,7 +290,10 @@ function pintarCarrito() {
   if (!el) return;
   const sub = subtotalCarrito(), total = totalCarrito();
   const credito = carrito.tipo === 'credito';
+  const apartado = carrito.tipo === 'apartado';
+  if (apartado && !carrito.vence) carrito.vence = masDias(30);
   const resta = r2(total - (Number(carrito.pago_inicial) || 0));
+  const restaAp = r2(total - (Number(carrito.anticipo) || 0));
   el.innerHTML = `
     <div class="entre"><h2>Venta</h2>${carrito.items.length ? '<button class="chico peligro" id="vaciar">Vaciar</button>' : ''}</div>
     ${carrito.items.length ? `
@@ -303,18 +312,21 @@ function pintarCarrito() {
     <div class="entre" style="margin:12px 0"><span class="suave">Total</span><span class="total-grande">${$m(total)}</span></div>
     <hr style="border:none;border-top:1px solid var(--borde)">
     <div class="fila" style="margin:12px 0">
-      <div class="seg"><button data-tipo="contado" class="${!credito ? 'on' : ''}">💵 Contado</button><button data-tipo="credito" class="${credito ? 'on' : ''}">📒 Fiado (crédito)</button></div>
+      <div class="seg"><button data-tipo="contado" class="${carrito.tipo === 'contado' ? 'on' : ''}">💵 Contado</button><button data-tipo="credito" class="${credito ? 'on' : ''}">📒 Fiado (crédito)</button><button data-tipo="apartado" class="${apartado ? 'on' : ''}">🏷️ Apartado</button></div>
     </div>
     <div id="zonaCliente" style="margin-bottom:12px"></div>
     <div class="form">
       ${credito ? `<label>Enganche (lo que paga hoy)<input type="number" min="0" step="0.01" id="enganche" value="${carrito.pago_inicial || ''}" placeholder="0"></label>` : ''}
+      ${apartado ? `<label>Anticipo (lo que deja hoy)<input type="number" min="0" step="0.01" id="anticipo" value="${carrito.anticipo || ''}" placeholder="0"></label>` : ''}
       <label>Forma de pago<select id="metodo">${opcionesMetodo(carrito.metodo)}</select></label>
-      ${!credito && carrito.metodo === 'efectivo' ? `<label>Recibe<input type="number" min="0" step="0.01" id="recibe" value="${carrito.recibe}"></label>` : ''}
+      ${apartado ? `<label>Fecha límite para liquidar<input type="date" id="vence" value="${carrito.vence}" min="${isoDia()}"></label>` : ''}
+      ${carrito.tipo === 'contado' && carrito.metodo === 'efectivo' ? `<label>Recibe<input type="number" min="0" step="0.01" id="recibe" value="${carrito.recibe}"></label>` : ''}
     </div>
     ${credito ? `<p>Queda a deber: <b class="rojo">${$m(resta)}</b>${carrito.cliente ? ` · saldo anterior ${$m(carrito.cliente.saldo || 0)} → nuevo saldo <b>${$m((carrito.cliente.saldo || 0) + resta)}</b>` : ''}</p>` : ''}
-    ${!credito ? `<p id="cambio" style="font-size:18px;min-height:1em"></p>` : ''}
+    ${apartado ? `<p>Resta por pagar: <b class="rojo">${$m(restaAp)}</b> antes del <b>${fFecha(carrito.vence, false)}</b>.<br><span class="chico suave">Los pares se separan del inventario y se entregan cuando termine de pagar.</span></p>` : ''}
+    ${carrito.tipo === 'contado' ? `<p id="cambio" style="font-size:18px;min-height:1em"></p>` : ''}
     <label style="margin-top:10px">Notas (opcional)<input id="notas" value="${esc(carrito.notas)}"></label>
-    <div class="fila fin" style="margin-top:14px"><button class="verde grande" id="cobrar">${credito ? 'Registrar fiado' : 'Cobrar'} ${$m(total)}</button></div>
+    <div class="fila fin" style="margin-top:14px"><button class="verde grande" id="cobrar">${apartado ? `Apartar · recibir ${$m(carrito.anticipo || 0)}` : `${credito ? 'Registrar fiado' : 'Cobrar'} ${$m(total)}`}</button></div>
     ` : '<div class="vacio">Toca una talla para agregarla a la venta.</div>'}`;
   if (!carrito.items.length) return;
 
@@ -340,6 +352,8 @@ function pintarCarrito() {
   if ($('#recibe')) $('#recibe').oninput = (e) => { carrito.recibe = e.target.value; pintaCambio(); };
   pintaCambio();
   if ($('#enganche')) $('#enganche').onchange = (e) => { carrito.pago_inicial = r2(e.target.value); pintarCarrito(); };
+  if ($('#anticipo')) $('#anticipo').onchange = (e) => { carrito.anticipo = r2(e.target.value); pintarCarrito(); };
+  if ($('#vence')) $('#vence').onchange = (e) => { carrito.vence = e.target.value; pintarCarrito(); };
   $('#notas').onchange = (e) => { carrito.notas = e.target.value; };
 
   const zc = $('#zonaCliente');
@@ -348,7 +362,7 @@ function pintarCarrito() {
       ${carrito.cliente.saldo > 0 ? `<span class="rojo chico"> · debe ${$m(carrito.cliente.saldo)}</span>` : ''}</div>
       <button class="chico" id="quitaCliente">Cambiar</button></div>`;
     $('#quitaCliente').onclick = () => { carrito.cliente = null; pintarCarrito(); };
-  } else if (credito) {
+  } else if (credito || apartado) {
     buscadorClientes(zc, (c) => { carrito.cliente = c; cerrarModal(); pintarCarrito(); });
   } else {
     zc.innerHTML = '<button class="chico" id="ponCliente">+ Asignar cliente (opcional)</button>';
@@ -358,6 +372,7 @@ function pintarCarrito() {
 }
 
 async function cobrar() {
+  if (carrito.tipo === 'apartado') return apartar();
   const credito = carrito.tipo === 'credito';
   if (credito && !carrito.cliente) return aviso('Elige a qué cliente se le fía', true);
   const total = totalCarrito();
@@ -373,6 +388,24 @@ async function cobrar() {
     const cambio = !credito && carrito.recibe !== '' ? r2(Number(carrito.recibe) - total) : null;
     vaciarCarrito();
     mostrarVenta(venta, { recienHecha: true, cambio });
+    rutas.vender();
+  } catch (e) { err(e); btn.disabled = false; }
+}
+
+async function apartar() {
+  if (!carrito.cliente) return aviso('Elige a qué cliente se le aparta', true);
+  const total = totalCarrito();
+  if (!(Number(carrito.anticipo) > 0)) return aviso('Escribe cuánto deja de anticipo', true);
+  if (Number(carrito.anticipo) > total) return aviso('El anticipo es mayor al total', true);
+  const btn = $('#cobrar'); btn.disabled = true;
+  try {
+    const a = await POST('/api/apartados', {
+      cliente_id: carrito.cliente.id, metodo: carrito.metodo, descuento: carrito.descuento || 0,
+      anticipo: carrito.anticipo, vence: carrito.vence, notas: carrito.notas,
+      items: carrito.items.map((i) => ({ variante_id: i.variante_id, descripcion: i.descripcion, talla: i.talla, cantidad: i.cantidad, precio: i.precio })),
+    });
+    vaciarCarrito();
+    mostrarApartado(a, { recien: true });
     rutas.vender();
   } catch (e) { err(e); btn.disabled = false; }
 }
@@ -550,7 +583,9 @@ function textoNota(v) {
   L.push('');
   if (v.descuento > 0) L.push(`Subtotal: ${$m(v.subtotal)}`, `Descuento: -${$m(v.descuento)}`);
   L.push(`*TOTAL: ${$m(v.total)}*`);
-  if (v.tipo === 'contado') {
+  if (v.apartado_id) {
+    L.push(`Pagado en el apartado #${v.apartado_id} ✅`);
+  } else if (v.tipo === 'contado') {
     L.push(`Pagado (${METODOS[v.metodo]})`);
     if (v.recibido != null) L.push(`Recibido: ${$m(v.recibido)}`, `Cambio: ${$m(r2(v.recibido - v.total))}`);
     if (v.cliente_id && v.saldo_anterior > 0) L.push('', `Saldo pendiente de su cuenta: *${$m(v.saldo_anterior)}*`);
@@ -572,7 +607,7 @@ function htmlNota(v) {
     <table>${v.items.map((i) => `<tr><td>${i.cantidad} ${esc(i.descripcion)}${i.talla ? ' talla ' + esc(i.talla) : ''}</td><td style="text-align:right">${$m(i.importe)}</td></tr>`).join('')}</table><hr>
     ${v.descuento > 0 ? `Subtotal: ${$m(v.subtotal)}<br>Descuento: -${$m(v.descuento)}<br>` : ''}
     <b>TOTAL: ${$m(v.total)}</b><br>
-    ${v.tipo === 'contado'
+    ${v.apartado_id ? `Pagado en el apartado #${v.apartado_id}` : v.tipo === 'contado'
       ? `Pagado (${METODOS[v.metodo]})${v.recibido != null ? `<br>Recibido: ${$m(v.recibido)}<br>Cambio: ${$m(r2(v.recibido - v.total))}` : ''}${v.cliente_id && v.saldo_anterior > 0 ? `<hr>Saldo pendiente de su cuenta: <b>${$m(v.saldo_anterior)}</b>` : ''}`
       : `<hr><table>
           <tr><td>Saldo anterior</td><td style="text-align:right">${$m(v.saldo_anterior)}</td></tr>
@@ -589,14 +624,15 @@ function mostrarVenta(v, { recienHecha = false, cambio = null, alCambiar } = {})
     ${recienHecha ? `<h2 class="verde-t">✔ Venta registrada</h2>${cambio != null && cambio > 0 ? `<p style="font-size:22px">Cambio: <b>${$m(cambio)}</b></p>` : ''}` : `<h2>Venta #${v.id}</h2>`}
     ${htmlNota(v)}
     <div class="fila fin no-imprimir" style="margin-top:16px">
-      ${!recienHecha && !v.cancelada && v.tipo !== 'adeudo' ? '<button class="peligro solo-enc" data-cancelar>Cancelar venta</button>' : ''}
+      ${!recienHecha && !v.cancelada && v.tipo !== 'adeudo' && !v.apartado_id ? '<button class="peligro solo-enc" data-cancelar>Cancelar venta</button>' : ''}
+      ${v.apartado_id ? `<a class="btn" href="#/apartado/${v.apartado_id}" data-x2>Ver apartado</a>` : ''}
       ${v.cliente_id ? `<a class="btn" href="#/cliente/${v.cliente_id}" data-x2>Ver cliente</a>` : ''}
       ${botonesWhats()}
       <button data-imprimir>🖨️ Imprimir nota</button>
       <button class="prim" data-x>Listo</button>
     </div>`);
   caja.querySelector('[data-x]').onclick = cerrarModal;
-  caja.querySelector('[data-x2]')?.addEventListener('click', cerrarModal);
+  caja.querySelectorAll('[data-x2]').forEach((a) => a.addEventListener('click', cerrarModal));
   caja.querySelector('[data-imprimir]').onclick = () => window.print();
   conectarWhats(caja, v.cliente_tel, () => textoNota(v));
   caja.querySelector('[data-cancelar]')?.addEventListener('click', async () => {
@@ -740,7 +776,7 @@ function formAbono(c, alGuardar) {
 }
 
 rutas.cliente = async (id) => {
-  const c = await GET('/api/clientes/' + id);
+  const [c, aps] = await Promise.all([GET('/api/clientes/' + id), GET('/api/apartados?cliente_id=' + id)]);
   app.innerHTML = `
     <div class="entre no-imprimir"><a href="#/clientes" class="chico">← Clientes</a></div>
     <div class="solo-imprimir" style="text-align:center;margin-bottom:10px"><img src="/logo.png" alt="${NEGOCIO}" style="width:120px;height:120px"><div style="font-weight:700;font-size:20px">Estado de cuenta · ${fFecha(`${isoDia()} 00:00`, false)}</div></div>
@@ -751,6 +787,7 @@ rutas.cliente = async (id) => {
     <div class="fila no-imprimir" style="margin:14px 0">
       <button class="verde" id="abonar" ${c.saldo <= 0 ? 'disabled' : ''}>💰 Registrar abono</button>
       <button id="fiar">🛒 Venderle</button>
+      <button id="apartarle">🏷️ Apartarle</button>
       <button id="adeudo" class="solo-enc">📒 Agregar saldo del cuaderno</button>
       <button id="editar">✏️ Editar datos</button>
       <button id="imprimir">🖨️ Estado de cuenta</button>
@@ -775,12 +812,18 @@ rutas.cliente = async (id) => {
         </tr>`).join('')}
       </tbody></table>` : '<div class="vacio">Sin movimientos a crédito.</div>'}
     </div>
+    ${aps.length ? `<div class="panel no-imprimir"><h2>🏷️ Apartados</h2><table><tbody>
+      ${aps.map((a) => `<tr class="clic ${a.estado === 'cancelado' ? 'cancelado' : ''}" data-ap="${a.id}"><td>${fFecha(a.fecha, false)}</td><td>Apartado #${a.id} <span class="chico">${esc(a.articulos || '')}</span></td>
+        <td>${etiquetaApartado(a)}</td><td class="num">${a.estado === 'activo' ? `resta <b class="rojo">${$m(a.resta)}</b>` : $m(a.total)}</td></tr>`).join('')}
+    </tbody></table></div>` : ''}
     ${c.contado.length ? `<div class="panel no-imprimir"><h2>Compras de contado</h2><table><tbody>
       ${c.contado.map((v) => `<tr class="clic ${v.cancelada ? 'cancelado' : ''}" data-venta="${v.id}"><td>${fFecha(v.fecha)}</td><td>Venta #${v.id}</td><td class="num">${$m(v.total)}</td></tr>`).join('')}
     </tbody></table></div>` : ''}`;
   const recargar = () => rutas.cliente(id);
   $('#abonar').onclick = () => formAbono(c, recargar);
   $('#fiar').onclick = () => { carrito.cliente = { id: c.id, nombre: c.nombre, saldo: c.saldo }; carrito.tipo = 'credito'; location.hash = '#/vender'; };
+  $('#apartarle').onclick = () => { carrito.cliente = { id: c.id, nombre: c.nombre, saldo: c.saldo }; carrito.tipo = 'apartado'; location.hash = '#/vender'; };
+  $$('tr[data-ap]').forEach((tr) => tr.onclick = () => location.hash = '#/apartado/' + tr.dataset.ap);
   $('#editar').onclick = () => formCliente(c, recargar);
   $('#imprimir').onclick = imprimirPagina;
   $$('[data-ver-abono]').forEach((b) => b.onclick = () => mostrarAbono(c, c.movimientos.find((x) => x.clase === 'abono' && x.id === Number(b.dataset.verAbono))));
@@ -833,6 +876,238 @@ rutas.cliente = async (id) => {
   $$('[data-canc-adeudo]').forEach((b) => b.onclick = async () => {
     if (!(await confirmar('Se quitará este saldo del cuaderno.', 'Quitar saldo'))) return;
     try { await POST(`/api/ventas/${b.dataset.cancAdeudo}/cancelar`); aviso('Saldo quitado'); recargar(); } catch (e) { err(e); }
+  });
+};
+
+// =====================================================================
+// APARTADOS
+// =====================================================================
+function etiquetaApartado(a) {
+  if (a.estado === 'entregado') return '<span class="etiqueta verde">Entregado</span>';
+  if (a.estado === 'cancelado') return '<span class="etiqueta">Cancelado</span>';
+  const dias = a.dias ?? Math.round((new Date(a.vence + 'T12:00') - new Date(isoDia() + 'T12:00')) / 864e5);
+  if (dias < 0) return `<span class="etiqueta roja">Vencido hace ${-dias} ${dias === -1 ? 'día' : 'días'}</span>`;
+  if (dias === 0) return '<span class="etiqueta roja">Vence hoy</span>';
+  return `<span class="etiqueta ${dias <= 3 ? 'amarilla' : ''}">Vence en ${dias} ${dias === 1 ? 'día' : 'días'}</span>`;
+}
+
+function textoApartado(a) {
+  const L = [`*${NEGOCIO.toUpperCase()}* · Apartado #${a.id}`, fFecha(a.fecha), `Cliente: ${a.cliente}`];
+  if (a.usuario) L.push(`Le atendió: ${a.usuario}`);
+  L.push('');
+  a.items.forEach((i) => L.push(`• ${i.cantidad} ${i.descripcion}${i.talla ? ' talla ' + i.talla : ''}: ${$m(i.importe)}`));
+  L.push('');
+  if (a.descuento > 0) L.push(`Subtotal: ${$m(a.subtotal)}`, `Descuento: -${$m(a.descuento)}`);
+  L.push(`*TOTAL: ${$m(a.total)}*`, '', '*Pagos:*');
+  a.pagos.filter((p) => !p.cancelado).forEach((p) => L.push(p.tipo === 'devolucion'
+    ? `${fFecha(p.fecha, false)} · Devolución: −${$m(p.monto)}`
+    : `${fFecha(p.fecha, false)} · ${p.notas || 'Abono'} (${METODOS[p.metodo]}): ${$m(p.monto)}`));
+  L.push(`Pagado: ${$m(a.pagado)}`);
+  if (a.estado === 'activo') {
+    L.push(a.resta > 0 ? `*= Resta: ${$m(a.resta)}*` : '*= Liquidado* ✅, listo para entregar', '', `Fecha límite para liquidar: *${fFecha(a.vence, false)}*`);
+  } else if (a.estado === 'entregado') L.push('', `*ENTREGADO* ✅ ${fFecha(a.cerrado, false)}`);
+  else L.push('', `*** APARTADO CANCELADO ***${a.devuelto > 0 ? ` · se devolvió ${$m(a.devuelto)}` : ''}`);
+  L.push('', '¡Gracias por su preferencia! 👞');
+  return L.join('\n');
+}
+
+function htmlApartado(a) {
+  const fila = (t, v, neg = false) => `<tr><td>${neg ? '<b>' + t + '</b>' : t}</td><td style="text-align:right">${neg ? '<b>' + v + '</b>' : v}</td></tr>`;
+  return `<div class="nota">
+    <div style="text-align:center"><img src="/logo.png" alt="${NEGOCIO}" class="nota-logo"><br><b>APARTADO #${a.id}</b><br>${fFecha(a.fecha)}</div><hr>
+    Cliente: ${esc(a.cliente)}<br>${a.usuario ? `Atendió: ${esc(a.usuario)}<br>` : ''}
+    <table>${a.items.map((i) => fila(`${i.cantidad} ${esc(i.descripcion)}${i.talla ? ' talla ' + esc(i.talla) : ''}`, $m(i.importe))).join('')}</table><hr>
+    <table>${a.descuento > 0 ? fila('Subtotal', $m(a.subtotal)) + fila('Descuento', '-' + $m(a.descuento)) : ''}${fila('TOTAL', $m(a.total), true)}</table><hr>
+    <table>${a.pagos.filter((p) => !p.cancelado).map((p) => fila(`${fFecha(p.fecha, false)} ${p.tipo === 'devolucion' ? 'Devolución' : esc(p.notas || 'Abono')} (${METODOS[p.metodo]})`, (p.tipo === 'devolucion' ? '−' : '') + $m(p.monto))).join('')}
+      ${fila('Pagado', $m(a.pagado))}
+      ${a.estado === 'activo' ? fila(a.resta > 0 ? '= Resta' : '= Liquidado', $m(a.resta), true) : ''}</table>
+    ${a.estado === 'activo' ? `<hr>Fecha límite para liquidar:<br><b>${fFecha(a.vence, false)}</b>` : ''}
+    ${a.estado === 'entregado' ? `<hr><b>ENTREGADO</b> ${fFecha(a.cerrado)}${a.cerro ? ' · ' + esc(a.cerro) : ''}` : ''}
+    ${a.estado === 'cancelado' ? `<hr><b>*** CANCELADO ***</b>${a.devuelto > 0 ? `<br>Se devolvió ${$m(a.devuelto)}` : ''}` : ''}
+    <hr><div style="text-align:center">¡Gracias por su preferencia!</div></div>`;
+}
+
+function mostrarApartado(a, { recien = false } = {}) {
+  const caja = abrirModal(`
+    ${recien ? `<h2 class="verde-t">✔ Apartado registrado</h2>` : `<h2>Apartado #${a.id}</h2>`}
+    ${htmlApartado(a)}
+    <div class="fila fin no-imprimir" style="margin-top:16px">
+      <a class="btn" href="#/apartado/${a.id}" data-x2>Ver apartado</a>
+      ${botonesWhats()}
+      <button data-imprimir>🖨️ Imprimir</button>
+      <button class="prim" data-x>Listo</button>
+    </div>`);
+  caja.querySelector('[data-x]').onclick = cerrarModal;
+  caja.querySelector('[data-x2]').onclick = cerrarModal;
+  caja.querySelector('[data-imprimir]').onclick = () => window.print();
+  conectarWhats(caja, a.cliente_tel, () => textoApartado(a));
+  setTimeout(() => caja.querySelector('[data-x]').focus(), 40);
+}
+
+rutas.apartados = async () => {
+  const ESTADOS = { activo: 'Pendientes', entregado: 'Entregados', cancelado: 'Cancelados', '': 'Todos' };
+  let estado = 'activo';
+  app.innerHTML = `
+    <div class="entre"><h1>Apartados</h1><button class="prim" id="nuevo">+ Nuevo apartado</button></div>
+    <div class="panel">
+      <div class="fila"><div class="seg">${Object.entries(ESTADOS).map(([k, v]) => `<button data-e="${k}" class="${k === estado ? 'on' : ''}">${v}</button>`).join('')}</div>
+        <input id="q" class="crecer" placeholder="Buscar por cliente, teléfono o número de apartado…"></div>
+      <div id="lista" style="margin-top:12px"></div>
+    </div>`;
+  const cargar = async () => {
+    const lista = await GET(`/api/apartados?estado=${estado}&q=${encodeURIComponent($('#q').value.trim())}`);
+    const resta = lista.reduce((s, a) => s + a.resta, 0);
+    $('#lista').innerHTML = lista.length ? `<table><thead><tr><th>#</th><th>Cliente</th><th>Artículos</th><th>Estado</th><th class="num">Total</th><th class="num">Pagado</th><th class="num">Resta</th></tr></thead><tbody>
+      ${lista.map((a) => `<tr class="clic ${a.estado === 'cancelado' ? 'cancelado' : ''}" data-ap="${a.id}"><td>${a.id}</td>
+        <td><b>${esc(a.cliente)}</b> <span class="suave chico">${esc(a.cliente_tel || '')}</span><div class="chico suave">${fFecha(a.fecha, false)}</div></td>
+        <td class="chico">${esc(a.articulos || '')}</td><td>${etiquetaApartado(a)}${a.estado === 'activo' ? `<div class="chico suave">límite ${fFecha(a.vence, false)}</div>` : ''}</td>
+        <td class="num">${$m(a.total)}</td><td class="num verde-t">${$m(a.pagado)}</td><td class="num ${a.resta > 0 ? 'rojo' : ''}"><b>${a.estado === 'activo' ? $m(a.resta) : '—'}</b></td></tr>`).join('')}
+      </tbody>${estado === 'activo' ? `<tfoot><tr><td colspan="6">${lista.length} apartados pendientes · por cobrar</td><td class="num rojo">${$m(resta)}</td></tr></tfoot>` : ''}</table>`
+      : `<div class="vacio">${estado === 'activo' ? 'No hay apartados pendientes.' : 'No hay apartados.'}</div>`;
+    $$('tr[data-ap]').forEach((tr) => tr.onclick = () => location.hash = '#/apartado/' + tr.dataset.ap);
+  };
+  $$('[data-e]').forEach((b) => b.onclick = () => { estado = b.dataset.e; $$('[data-e]').forEach((x) => x.classList.toggle('on', x === b)); cargar(); });
+  let t;
+  $('#q').oninput = () => { clearTimeout(t); t = setTimeout(cargar, 200); };
+  $('#nuevo').onclick = () => { carrito.tipo = 'apartado'; location.hash = '#/vender'; };
+  await cargar();
+};
+
+rutas.apartado = async (id) => {
+  const a = await GET('/api/apartados/' + id);
+  const activo = a.estado === 'activo';
+  app.innerHTML = `
+    <a href="#/apartados" class="chico">← Apartados</a>
+    <div class="entre"><div><h1 style="margin-bottom:4px">Apartado #${a.id} ${etiquetaApartado(a)}</h1>
+      <div class="suave">👤 <a href="#/cliente/${a.cliente_id}">${esc(a.cliente)}</a>${a.cliente_tel ? ' · 📞 ' + esc(a.cliente_tel) : ''} · apartado el ${fFecha(a.fecha)}${quien(a.usuario)}
+        ${activo ? `<br>Fecha límite para liquidar: <b>${fFecha(a.vence, false)}</b>` : ''}
+        ${a.estado === 'entregado' ? `<br>Entregado el ${fFecha(a.cerrado)}${a.cerro ? ' por ' + esc(a.cerro) : ''}` : ''}
+        ${a.estado === 'cancelado' ? `<br>Cancelado el ${fFecha(a.cerrado)}${a.cerro ? ' por ' + esc(a.cerro) : ''}${a.devuelto > 0 ? ` · se devolvió ${$m(a.devuelto)}` : ' · no se devolvió dinero'}` : ''}
+        ${a.notas ? `<br><span class="chico">📝 ${esc(a.notas)}</span>` : ''}</div></div>
+      ${activo ? `<div style="text-align:right"><div class="suave chico">Resta</div><div class="total-grande ${a.resta > 0 ? 'rojo' : 'verde-t'}">${$m(a.resta)}</div></div>` : ''}</div>
+    <div class="fila" style="margin:14px 0">
+      ${activo ? `<button class="verde" id="abonar" ${a.resta <= 0 ? 'disabled' : ''}>💰 Abonar</button>
+        <button class="prim" id="entregar">📦 Entregar${a.resta > 0 ? ' y cobrar el resto' : ''}</button>
+        <button class="solo-enc" id="vence">📅 Cambiar fecha límite</button>` : ''}
+      ${a.venta_id ? `<button id="venta">🧾 Ver nota de venta #${a.venta_id}</button>` : ''}
+      <button id="comprobante">🖨️ Comprobante</button>
+      ${botonesWhats()}
+      ${activo ? '<button class="peligro solo-enc" id="cancelar">Cancelar apartado</button>' : ''}
+    </div>
+    <div class="tarjetas">
+      <div class="tarjeta"><div class="etq">Total</div><div class="num">${$m(a.total)}</div>${a.descuento > 0 ? `<div class="chico suave">con descuento de ${$m(a.descuento)}</div>` : ''}</div>
+      <div class="tarjeta"><div class="etq">Pagado</div><div class="num verde-t">${$m(a.pagado)}</div></div>
+      ${activo ? `<div class="tarjeta"><div class="etq">Resta</div><div class="num ${a.resta > 0 ? 'rojo' : 'verde-t'}">${$m(a.resta)}</div></div>` : ''}
+    </div>
+    <div class="cols">
+      <div class="panel"><h2>Lo que se apartó</h2><table><thead><tr><th>Artículo</th><th class="num">Cant.</th><th class="num">Importe</th></tr></thead><tbody>
+        ${a.items.map((i) => `<tr><td>${esc(i.descripcion)}${i.talla ? ` <span class="etiqueta">talla ${esc(i.talla)}</span>` : ''}</td><td class="num">${i.cantidad}</td><td class="num">${$m(i.importe)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="panel"><h2>Pagos</h2><table><tbody>
+        ${a.pagos.map((p) => `<tr class="${p.cancelado ? 'cancelado' : ''}"><td>${fFecha(p.fecha)}</td>
+          <td>${p.tipo === 'devolucion' ? '↩️ Devolución' : '💰 ' + esc(p.notas || 'Abono')} <span class="chico suave">${METODOS[p.metodo]}</span>${quien(p.usuario)}</td>
+          <td class="num ${p.tipo === 'devolucion' ? 'rojo' : 'verde-t'}">${p.tipo === 'devolucion' ? '−' : ''}${$m(p.monto)}</td>
+          <td class="num">${activo && p.tipo === 'pago' && !p.cancelado ? `<button class="chico peligro solo-enc" data-cp="${p.id}" title="Cancelar este pago">✕</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>
+    </div>`;
+  const recargar = () => rutas.apartado(id);
+  $('#comprobante').onclick = () => mostrarApartado(a);
+  conectarWhats(app, a.cliente_tel, () => textoApartado(a));
+  $('#venta')?.addEventListener('click', () => verVenta(a.venta_id, recargar));
+  $('#abonar')?.addEventListener('click', () => {
+    const caja = abrirModal(`<h2>Abono al apartado #${a.id}</h2>
+      <p>${esc(a.cliente)} · resta <b class="rojo" style="font-size:20px">${$m(a.resta)}</b></p>
+      <form class="form">
+        <label>Monto<input name="monto" type="number" step="0.01" min="0.01" max="${a.resta}" required></label>
+        <label>Forma de pago<select name="metodo">${opcionesMetodo()}</select></label>
+        <label style="grid-column:1/-1">Notas (opcional)<input name="notas"></label>
+        <p class="chico suave" style="grid-column:1/-1" data-queda></p>
+        <div class="fila fin" style="grid-column:1/-1"><button type="button" data-todo>Liquidar todo</button><button type="button" data-x>Cancelar</button><button class="verde">Registrar abono</button></div>
+      </form>`);
+    const monto = caja.querySelector('[name=monto]');
+    const queda = () => { caja.querySelector('[data-queda]').textContent = monto.value ? `Después del abono resta: ${$m(a.resta - Number(monto.value))}` : ''; };
+    monto.oninput = queda;
+    caja.querySelector('[data-todo]').onclick = () => { monto.value = a.resta; queda(); };
+    caja.querySelector('[data-x]').onclick = cerrarModal;
+    caja.querySelector('form').onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const r = await POST(`/api/apartados/${a.id}/pagos`, Object.fromEntries(new FormData(e.target)));
+        cerrarModal(); aviso(r.resta > 0 ? `Abono registrado. Resta ${$m(r.resta)}` : '¡Apartado liquidado! Ya se puede entregar 🎉');
+        await recargar(); mostrarApartado(r);
+      } catch (ex) { err(ex); }
+    };
+  });
+  $('#entregar')?.addEventListener('click', () => {
+    const caja = abrirModal(`<h2>📦 Entregar apartado #${a.id}</h2>
+      <p>Se le entregan a <b>${esc(a.cliente)}</b>: ${a.items.map((i) => esc(i.descripcion) + (i.talla ? ' talla ' + esc(i.talla) : '')).join(', ')}.</p>
+      <form class="form">
+        ${a.resta > 0 ? `<p style="grid-column:1/-1;margin:0">Antes de entregar cobra lo que resta: <b class="rojo" style="font-size:20px">${$m(a.resta)}</b></p>
+          <label>Forma de pago<select name="metodo" data-met>${opcionesMetodo()}</select></label>
+          <label data-rec>Recibe (opcional)<input name="recibe" type="number" step="0.01" min="0"></label>
+          <p style="grid-column:1/-1;font-size:18px;min-height:1em;margin:0" data-cambio></p>`
+          : '<p style="grid-column:1/-1;margin:0" class="verde-t">✔ Ya está pagado completo.</p>'}
+        <p class="chico suave" style="grid-column:1/-1;margin:0">Se registra como venta de hoy. Lo que pagó antes ya está contado en la caja de cada día; aquí solo entra lo que paga ahora.</p>
+        <div class="fila fin" style="grid-column:1/-1"><button type="button" data-x>Cancelar</button><button class="verde">${a.resta > 0 ? `Cobrar ${$m(a.resta)} y entregar` : 'Entregar'}</button></div>
+      </form>`);
+    caja.querySelector('[data-x]').onclick = cerrarModal;
+    const met = caja.querySelector('[data-met]'), rec = caja.querySelector('[name=recibe]'), pc = caja.querySelector('[data-cambio]');
+    const pinta = () => {
+      if (!rec) return;
+      caja.querySelector('[data-rec]').style.display = met.value === 'efectivo' ? '' : 'none';
+      if (met.value !== 'efectivo' || rec.value === '') { pc.innerHTML = ''; return; }
+      const c = r2(Number(rec.value) - a.resta);
+      pc.className = c < 0 ? 'rojo' : 'verde-t';
+      pc.innerHTML = c < 0 ? 'Faltan ' + $m(-c) : 'Cambio: <b>' + $m(c) + '</b>';
+    };
+    if (rec) { rec.oninput = pinta; met.onchange = pinta; }
+    caja.querySelector('form').onsubmit = async (e) => {
+      e.preventDefault();
+      if (rec && met.value === 'efectivo' && rec.value !== '' && Number(rec.value) < a.resta) return aviso('Lo que recibe es menor a lo que resta', true);
+      const b = e.target.querySelector('button.verde'); b.disabled = true;
+      try {
+        const r = await POST(`/api/apartados/${a.id}/entregar`, { monto: a.resta, metodo: met ? met.value : 'efectivo' });
+        aviso('Apartado entregado ✔');
+        await recargar();
+        mostrarVenta(r.venta, { recienHecha: true, cambio: rec && rec.value !== '' ? r2(Number(rec.value) - a.resta) : null });
+      } catch (ex) { err(ex); b.disabled = false; }
+    };
+  });
+  $('#vence')?.addEventListener('click', () => {
+    const caja = abrirModal(`<h2>📅 Fecha límite del apartado #${a.id}</h2><form class="form">
+      <label>Nueva fecha límite<input name="vence" type="date" required value="${a.vence}" min="${isoDia()}"></label>
+      <div class="fila chico" style="grid-column:1/-1">${[7, 15, 30].map((n) => `<button type="button" data-mas="${n}">+${n} días</button>`).join('')}</div>
+      <div class="fila fin" style="grid-column:1/-1"><button type="button" data-x>Cancelar</button><button class="prim">Guardar</button></div></form>`);
+    caja.querySelector('[data-x]').onclick = cerrarModal;
+    $$('[data-mas]', caja).forEach((b) => b.onclick = () => {
+      const base = a.vence < isoDia() ? new Date() : new Date(a.vence + 'T12:00');
+      base.setDate(base.getDate() + Number(b.dataset.mas));
+      caja.querySelector('[name=vence]').value = isoDia(base);
+    });
+    caja.querySelector('form').onsubmit = async (e) => {
+      e.preventDefault();
+      try { await POST(`/api/apartados/${a.id}/vence`, { vence: e.target.vence.value }); cerrarModal(); aviso('Fecha cambiada'); recargar(); } catch (ex) { err(ex); }
+    };
+  });
+  $('#cancelar')?.addEventListener('click', () => {
+    const caja = abrirModal(`<h2 class="rojo">Cancelar apartado #${a.id}</h2>
+      <p>Los pares regresan al inventario. ${esc(a.cliente)} ha pagado <b>${$m(a.pagado)}</b>.</p>
+      <form class="form">
+        <label>¿Cuánto se le devuelve?<input name="devolver" type="number" step="0.01" min="0" max="${a.pagado}" value="${a.pagado}" required></label>
+        <label>¿Cómo se le devuelve?<select name="metodo">${opcionesMetodo()}</select></label>
+        <label style="grid-column:1/-1">Motivo (opcional)<input name="motivo" placeholder="Ya no lo quiso, no regresó…"></label>
+        <p class="chico suave" style="grid-column:1/-1;margin:0">Si devuelven en efectivo, sale de la caja de hoy. Lo que no se devuelva se queda en la caja.</p>
+        <div class="fila fin" style="grid-column:1/-1"><button type="button" data-x>No cancelar</button><button class="prim">Cancelar apartado</button></div>
+      </form>`);
+    caja.querySelector('[data-x]').onclick = cerrarModal;
+    caja.querySelector('form').onsubmit = async (e) => {
+      e.preventDefault();
+      try { await POST(`/api/apartados/${a.id}/cancelar`, Object.fromEntries(new FormData(e.target))); cerrarModal(); aviso('Apartado cancelado'); recargar(); } catch (ex) { err(ex); }
+    };
+  });
+  $$('[data-cp]').forEach((b) => b.onclick = async () => {
+    if (!(await confirmar('Se cancelará este pago (por ejemplo, si se capturó por error). Si fue en efectivo, ya no contará en la caja.', 'Cancelar pago'))) return;
+    try { await POST(`/api/apartados/pagos/${b.dataset.cp}/cancelar`); aviso('Pago cancelado'); recargar(); } catch (e) { err(e); }
   });
 };
 
@@ -929,7 +1204,7 @@ function formProducto(p, alGuardar) {
 
 rutas.producto = async (id) => {
   const p = await GET('/api/productos/' + id);
-  const TIPOS = { inicial: 'Inicial', entrada: 'Entrada', ajuste: 'Ajuste', venta: 'Venta', cancelacion: 'Cancelación' };
+  const TIPOS = { inicial: 'Inicial', entrada: 'Entrada', ajuste: 'Ajuste', venta: 'Venta', cancelacion: 'Cancelación', apartado: 'Apartado', 'apartado-cancelado': 'Regresa de apartado' };
   app.innerHTML = `
     <a href="#/inventario" class="chico">← Inventario</a>
     <div class="entre"><div><h1 style="margin-bottom:4px">${esc(nombreProd(p))}</h1>
@@ -1026,7 +1301,7 @@ rutas.ventas = async () => {
     const tot = activas.reduce((s, v) => s + v.total, 0);
     $('#lista').innerHTML = lista.length ? `<table><thead><tr><th>#</th><th>Fecha</th><th>Tipo</th><th>Cliente</th><th>Artículos</th><th>Atendió</th><th class="num">Total</th></tr></thead><tbody>
       ${lista.map((v) => `<tr class="clic ${v.cancelada ? 'cancelado' : ''}" data-v="${v.id}"><td>${v.id}</td><td>${fFecha(v.fecha)}</td>
-        <td>${v.tipo === 'contado' ? `<span class="etiqueta verde">Contado · ${METODOS[v.metodo]}</span>` : v.tipo === 'credito' ? '<span class="etiqueta amarilla">Fiado</span>' : '<span class="etiqueta">Cuaderno</span>'}</td>
+        <td>${v.apartado_id ? `<span class="etiqueta verde">🏷️ Apartado #${v.apartado_id}</span>` : v.tipo === 'contado' ? `<span class="etiqueta verde">Contado · ${METODOS[v.metodo]}</span>` : v.tipo === 'credito' ? '<span class="etiqueta amarilla">Fiado</span>' : '<span class="etiqueta">Cuaderno</span>'}</td>
         <td>${esc(v.cliente || '')}</td><td class="chico">${esc(v.articulos || '')}</td><td class="chico suave">${esc(v.usuario || '')}</td><td class="num">${$m(v.total)}</td></tr>`).join('')}
       </tbody><tfoot><tr><td colspan="6">${activas.length} ventas</td><td class="num">${$m(tot)}</td></tr></tfoot></table>` : '<div class="vacio">No hay ventas en esas fechas.</div>';
     $$('tr[data-v]').forEach((tr) => tr.onclick = () => verVenta(tr.dataset.v, cargar));
@@ -1066,19 +1341,22 @@ rutas.corte = async (fechaParam) => {
     </div>
     <div class="panel" ${ciego ? 'style="display:none"' : ''}><h2>Entradas de dinero</h2>
       <table><thead><tr><th></th>${Object.values(METODOS).map((m) => `<th class="num">${m}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
-        ${fila('Ventas de contado', R.entradas.contado)}${fila('Enganches de fiados', R.entradas.enganches)}${fila('Abonos de clientes', R.entradas.abonos)}
+        ${fila('Ventas de contado', R.entradas.contado)}${fila('Enganches de fiados', R.entradas.enganches)}${fila('Abonos de clientes', R.entradas.abonos)}${fila('Apartados (anticipos y abonos)', R.entradas.apartados)}
       </tbody><tfoot>${fila('Total', R.total_por_metodo)}</tfoot></table>
     </div>
     <div class="cols">
       <div class="panel"><h2>Ventas (${c.ventas.length})</h2>
         ${c.ventas.length ? `<table><tbody>${c.ventas.map((v) => `<tr class="clic ${v.cancelada ? 'cancelado' : ''}" data-v="${v.id}">
-          <td>${v.fecha.slice(11, 16)}</td><td>${v.tipo === 'credito' ? '📒 ' + esc(v.cliente) : '💵'} <span class="chico">${v.items.map((i) => esc(i.descripcion) + (i.talla ? ' talla ' + esc(i.talla) : '')).join(', ')}</span>${quien(v.usuario)}</td>
+          <td>${v.fecha.slice(11, 16)}</td><td>${v.apartado_id ? `🏷️ Entrega apartado #${v.apartado_id} · ${esc(v.cliente)}` : v.tipo === 'credito' ? '📒 ' + esc(v.cliente) : '💵'} <span class="chico">${v.items.map((i) => esc(i.descripcion) + (i.talla ? ' talla ' + esc(i.talla) : '')).join(', ')}</span>${quien(v.usuario)}</td>
           <td class="num">${$m(v.total)}</td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Sin ventas.</div>'}
       </div>
       <div>
         <div class="panel"><h2>Abonos (${c.abonos.length})</h2>
           ${c.abonos.length ? `<table><tbody>${c.abonos.map((a) => `<tr class="${a.cancelado ? 'cancelado' : ''}"><td>${a.fecha.slice(11, 16)}</td><td>${esc(a.cliente)} <span class="chico suave">${METODOS[a.metodo]}</span>${quien(a.usuario)}</td><td class="num">${$m(a.monto)}</td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Sin abonos.</div>'}
         </div>
+        ${c.apartados.length ? `<div class="panel"><h2>Apartados (${c.apartados.length})</h2><table><tbody>${c.apartados.map((p) => `<tr class="clic ${p.cancelado ? 'cancelado' : ''}" data-ap="${p.apartado_id}"><td>${p.fecha.slice(11, 16)}</td>
+          <td>#${p.apartado_id} ${esc(p.cliente)} <span class="chico suave">${p.tipo === 'devolucion' ? 'Devolución' : esc(p.notas || 'Abono')} · ${METODOS[p.metodo]}</span>${quien(p.usuario)}</td>
+          <td class="num ${p.tipo === 'devolucion' ? 'rojo' : ''}">${p.tipo === 'devolucion' ? '−' : ''}${$m(p.monto)}</td></tr>`).join('')}</tbody></table></div>` : ''}
         <div class="panel"><div class="entre"><h2>Gastos y salidas de caja</h2><button class="chico no-imprimir" id="gasto">+ Gasto</button></div>
           ${c.gastos.length ? `<table><tbody>${c.gastos.map((g) => `<tr class="${g.cancelado ? 'cancelado' : ''}"><td>${g.fecha.slice(11, 16)}</td><td>${esc(g.concepto)}${quien(g.usuario)}</td><td class="num">${$m(g.monto)}</td>
             <td class="no-imprimir">${!g.cancelado ? `<button class="chico peligro solo-enc" data-cg="${g.id}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Sin gastos.</div>'}
@@ -1089,6 +1367,7 @@ rutas.corte = async (fechaParam) => {
   $('#fecha').onchange = (e) => location.hash = '#/corte/' + e.target.value;
   $('#imprimir').onclick = imprimirPagina;
   $$('tr[data-v]').forEach((tr) => tr.onclick = () => verVenta(tr.dataset.v, recargar));
+  $$('tr[data-ap]').forEach((tr) => tr.onclick = () => location.hash = '#/apartado/' + tr.dataset.ap);
   const capturarCaja = (campo, titulo, ayuda, valor) => {
     const caja = abrirModal(`<h2>${titulo}</h2><form class="form">
       <p class="suave" style="grid-column:1/-1;margin:0">${ayuda}</p>
@@ -1221,7 +1500,7 @@ rutas.respaldos = async () => {
     </tbody></table>` : '<div class="vacio">Todavía no hay respaldos.</div>'}</div>
     <div class="panel" style="border-color:var(--rojo)">
       <div class="entre"><div><b class="rojo">⚠️ Poner el sistema en cero</b>
-        <div class="chico suave">Borra ventas, fiados, abonos, gastos y cortes de caja. Conserva los modelos, tallas y precios, pero deja todas las existencias en 0. Úsalo solo para arrancar de verdad después de las pruebas.</div></div>
+        <div class="chico suave">Borra ventas, fiados, abonos, apartados, gastos y cortes de caja. Conserva los modelos, tallas y precios, pero deja todas las existencias en 0. Úsalo solo para arrancar de verdad después de las pruebas.</div></div>
         <button class="peligro" id="cero">Poner en cero…</button></div>
     </div>`;
   $('#cero').onclick = ponerEnCero;
@@ -1243,6 +1522,7 @@ async function ponerEnCero() {
     <ul>
       ${fila(`${c.ventas} ventas (contado y fiado)`)}
       ${fila(`${c.abonos} abonos`)}
+      ${fila(`${c.apartados} apartados`)}
       ${fila(`${c.gastos} gastos`)}
       ${fila(`${c.cajas} días de caja y cortes`)}
       ${fila('El historial de entradas y ajustes de inventario')}
@@ -1334,8 +1614,8 @@ rutas.usuarios = async () => {
     </tbody></table></div>
     <div class="panel chico suave">
       <p><b>Encargado:</b> puede hacer todo.</p>
-      <p><b>Apoyo:</b> puede vender, fiar, cobrar abonos, registrar gastos, dar entrada a mercancía y capturar el fondo y el conteo de caja.
-      No puede cancelar, bajar precios, dar descuentos, editar modelos, ajustar inventario, ni ver reportes, respaldos o usuarios.</p>
+      <p><b>Apoyo:</b> puede vender, fiar, cobrar abonos, apartar, abonar y entregar apartados, registrar gastos, dar entrada a mercancía y capturar el fondo y el conteo de caja.
+      No puede cancelar (ventas, abonos ni apartados), cambiar la fecha límite de un apartado, bajar precios, dar descuentos, editar modelos, ajustar inventario, ni ver reportes, respaldos o usuarios.</p>
       <p>Si alguien olvida su NIP, dale <b>Borrar NIP</b> y lo crea de nuevo la próxima vez que entre.</p>
     </div>`;
   const form = (u) => {

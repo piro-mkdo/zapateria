@@ -176,6 +176,59 @@ const migraciones = [
   `
   ALTER TABLE ventas ADD COLUMN recibido REAL;
   `,
+  // v6: apartados (el cliente deja un anticipo, el par se separa del inventario
+  // y se entrega cuando termina de pagar)
+  `
+  CREATE TABLE apartados (
+    id INTEGER PRIMARY KEY,
+    fecha TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    cliente_id INTEGER NOT NULL REFERENCES clientes(id),
+    subtotal REAL NOT NULL DEFAULT 0,
+    descuento REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL DEFAULT 0,
+    vence TEXT NOT NULL,                       -- YYYY-MM-DD: fecha límite para liquidar
+    estado TEXT NOT NULL DEFAULT 'activo',     -- activo | entregado | cancelado
+    notas TEXT NOT NULL DEFAULT '',
+    usuario TEXT,
+    venta_id INTEGER REFERENCES ventas(id),    -- venta que se generó al entregar
+    devuelto REAL NOT NULL DEFAULT 0,          -- dinero devuelto al cancelar
+    cerrado TEXT,                              -- cuándo se entregó o canceló
+    cerro TEXT                                 -- quién lo entregó o canceló
+  );
+  CREATE TABLE apartado_items (
+    id INTEGER PRIMARY KEY,
+    apartado_id INTEGER NOT NULL REFERENCES apartados(id),
+    variante_id INTEGER REFERENCES variantes(id),
+    descripcion TEXT NOT NULL,
+    talla TEXT NOT NULL DEFAULT '',
+    cantidad INTEGER NOT NULL,
+    precio REAL NOT NULL,
+    importe REAL NOT NULL
+  );
+  CREATE TABLE apartado_pagos (
+    id INTEGER PRIMARY KEY,
+    apartado_id INTEGER NOT NULL REFERENCES apartados(id),
+    fecha TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    tipo TEXT NOT NULL DEFAULT 'pago',         -- pago | devolucion
+    monto REAL NOT NULL,                       -- siempre positivo
+    metodo TEXT NOT NULL DEFAULT 'efectivo',
+    notas TEXT NOT NULL DEFAULT '',
+    cancelado INTEGER NOT NULL DEFAULT 0,
+    usuario TEXT,
+    cancelado_por TEXT
+  );
+  CREATE INDEX ix_apartados_cliente ON apartados(cliente_id);
+  CREATE INDEX ix_apartados_estado ON apartados(estado);
+  CREATE INDEX ix_apitems_apartado ON apartado_items(apartado_id);
+  CREATE INDEX ix_appagos_apartado ON apartado_pagos(apartado_id);
+  CREATE INDEX ix_appagos_fecha ON apartado_pagos(fecha);
+  ALTER TABLE ventas ADD COLUMN apartado_id INTEGER;
+
+  CREATE TRIGGER tr_apartados_usr AFTER INSERT ON apartados BEGIN UPDATE apartados SET usuario = usuario_actual() WHERE id = NEW.id; END;
+  CREATE TRIGGER tr_appagos_usr AFTER INSERT ON apartado_pagos BEGIN UPDATE apartado_pagos SET usuario = usuario_actual() WHERE id = NEW.id; END;
+  CREATE TRIGGER tr_appagos_canc AFTER UPDATE OF cancelado ON apartado_pagos WHEN NEW.cancelado = 1 AND OLD.cancelado = 0
+    BEGIN UPDATE apartado_pagos SET cancelado_por = usuario_actual() WHERE id = NEW.id; END;
+  `,
 ];
 
 function migrar() {

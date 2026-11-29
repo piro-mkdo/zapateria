@@ -100,6 +100,9 @@ const APOYO_PUEDE = [
   ['POST', /^\/api\/corte\/caja$/],
   ['POST', /^\/api\/variantes\/\d+\/movimiento$/],   // solo entradas (se revisa abajo)
   ['POST', /^\/api\/sesion\/nip$/],
+  ['POST', /^\/api\/apartados$/],
+  ['POST', /^\/api\/apartados\/\d+\/pagos$/],
+  ['POST', /^\/api\/apartados\/\d+\/entregar$/],
 ];
 const APOYO_NO_VE = [/^\/api\/reportes/, /^\/api\/respaldos/, /^\/api\/usuarios/, /^\/api\/sistema/];
 
@@ -254,7 +257,13 @@ app.get('/api/inicio', h(() => {
   const ultDrive = drive.diaUltimaSubida();
   const diasSinDrive = !driveConectado ? null
     : ultDrive ? Math.round((new Date(hoyLocal() + 'T12:00') - new Date(ultDrive + 'T12:00')) / 864e5) : 999;
-  return { hoy: { ...hoy, abonos: abonosHoy }, cartera, agotados: bajos, piezas, caja, sinCerrar, drive: { conectado: driveConectado, diasSin: diasSinDrive } };
+  const apartados = db.prepare(`
+    SELECT COUNT(*) AS activos,
+      COALESCE(SUM(CASE WHEN vence < date('now','localtime') THEN 1 ELSE 0 END),0) AS vencidos,
+      COALESCE(SUM(CASE WHEN vence BETWEEN date('now','localtime') AND date('now','localtime','+3 day') THEN 1 ELSE 0 END),0) AS por_vencer
+    FROM apartados WHERE estado='activo'
+  `).get();
+  return { hoy: { ...hoy, abonos: abonosHoy }, cartera, apartados, agotados: bajos, piezas, caja, sinCerrar, drive: { conectado: driveConectado, diasSin: diasSinDrive } };
 }));
 
 // =====================================================================
@@ -392,6 +401,7 @@ app.delete('/api/variantes/:id', h((req) => {
   const v = db.prepare('SELECT * FROM variantes WHERE id=?').get(req.params.id);
   if (!v) falla('Talla no encontrada');
   if (db.prepare('SELECT 1 FROM venta_items WHERE variante_id=?').get(v.id)) falla('Esa talla ya tiene ventas; deja su existencia en 0 en lugar de borrarla');
+  if (db.prepare('SELECT 1 FROM apartado_items WHERE variante_id=?').get(v.id)) falla('Esa talla está en un apartado; deja su existencia en 0 en lugar de borrarla');
   db.transaction(() => {
     db.prepare('DELETE FROM movimientos_inv WHERE variante_id=?').run(v.id);
     db.prepare('DELETE FROM variantes WHERE id=?').run(v.id);
@@ -437,6 +447,7 @@ app.put('/api/clientes/:id', h((req) => {
 app.post('/api/clientes/:id/baja', h((req) => {
   const s = saldoCliente(req.params.id);
   if (s > 0.009) falla('No se puede dar de baja: todavía debe $' + s.toFixed(2));
+  if (db.prepare(`SELECT 1 FROM apartados WHERE cliente_id=? AND estado='activo'`).get(req.params.id)) falla('No se puede dar de baja: tiene un apartado pendiente');
   db.prepare('UPDATE clientes SET activo=0 WHERE id=?').run(req.params.id);
   return { ok: true };
 }));
@@ -515,6 +526,43 @@ app.post('/api/abonos/:id/cancelar', h((req) => {
 // =====================================================================
 // VENTAS
 // =====================================================================
+// Revisa los artículos (existencia, precios, permisos) y calcula los importes.
+// Se usa al vender y al apartar. Debe llamarse dentro de una transacción.
+function armarLineas(items, descuentoPedido, esEncargado) {
+  if (!items.length) falla('No hay artículos');
+  const lineas = [];
+  const usado = new Map(); // variante_id -> cantidad pedida
+  for (const it of items) {
+    const cantidad = parseInt(it.cantidad, 10);
+    const precio = r2(it.precio);
+    if (!(cantidad > 0)) falla('Hay una cantidad no válida');
+    if (precio < 0) falla('Hay un precio negativo');
+    let descripcion = txt(it.descripcion);
+    let talla = txt(it.talla);
+    const varianteId = it.variante_id ? parseInt(it.variante_id, 10) : null;
+    if (varianteId) {
+      const v = db.prepare(`
+        SELECT v.*, p.marca, p.modelo, p.color, p.precio AS precio_lista FROM variantes v JOIN productos p ON p.id=v.producto_id WHERE v.id=?
+      `).get(varianteId);
+      if (!v) falla('Un artículo ya no existe en inventario');
+      if (!esEncargado && precio < v.precio_lista) falla(`Bajar el precio solo lo puede hacer ${nombresEncargados()}`);
+      const pedido = (usado.get(v.id) || 0) + cantidad;
+      if (pedido > v.existencia) {
+        falla(`No hay suficientes: ${[v.marca, v.modelo, v.color].filter(Boolean).join(' ')} talla ${v.talla} (hay ${v.existencia})`);
+      }
+      usado.set(v.id, pedido);
+      descripcion = [v.marca, v.modelo, v.color].filter(Boolean).join(' ');
+      talla = v.talla;
+    } else if (!descripcion) falla('Hay un artículo sin descripción');
+    lineas.push({ varianteId, descripcion, talla, cantidad, precio, importe: r2(cantidad * precio) });
+  }
+  const subtotal = r2(lineas.reduce((s, l) => s + l.importe, 0));
+  const descuento = r2(descuentoPedido);
+  if (descuento > 0 && !esEncargado) falla(`Los descuentos solo los puede dar ${nombresEncargados()}`);
+  if (descuento < 0 || descuento > subtotal) falla('El descuento no es válido');
+  return { lineas, subtotal, descuento, total: r2(subtotal - descuento) };
+}
+
 app.post('/api/ventas', h((req) => {
   const b = req.body;
   const tipo = b.tipo === 'credito' ? 'credito' : 'contado';
@@ -527,37 +575,7 @@ app.post('/api/ventas', h((req) => {
   if (clienteId && !db.prepare('SELECT 1 FROM clientes WHERE id=? AND activo=1').get(clienteId)) falla('Cliente no encontrado');
 
   const id = db.transaction(() => {
-    const lineas = [];
-    const usado = new Map(); // variante_id -> cantidad pedida en esta venta
-    for (const it of items) {
-      const cantidad = parseInt(it.cantidad, 10);
-      const precio = r2(it.precio);
-      if (!(cantidad > 0)) falla('Hay una cantidad no válida');
-      if (precio < 0) falla('Hay un precio negativo');
-      let descripcion = txt(it.descripcion);
-      let talla = txt(it.talla);
-      let varianteId = it.variante_id ? parseInt(it.variante_id, 10) : null;
-      if (varianteId) {
-        const v = db.prepare(`
-          SELECT v.*, p.marca, p.modelo, p.color, p.precio AS precio_lista FROM variantes v JOIN productos p ON p.id=v.producto_id WHERE v.id=?
-        `).get(varianteId);
-        if (!v) falla('Un artículo ya no existe en inventario');
-        if (!esEncargado && precio < v.precio_lista) falla(`Bajar el precio solo lo puede hacer ${nombresEncargados()}`);
-        const pedido = (usado.get(v.id) || 0) + cantidad;
-        if (pedido > v.existencia) {
-          falla(`No hay suficientes: ${[v.marca, v.modelo, v.color].filter(Boolean).join(' ')} talla ${v.talla} (hay ${v.existencia})`);
-        }
-        usado.set(v.id, pedido);
-        descripcion = [v.marca, v.modelo, v.color].filter(Boolean).join(' ');
-        talla = v.talla;
-      } else if (!descripcion) falla('Hay un artículo sin descripción');
-      lineas.push({ varianteId, descripcion, talla, cantidad, precio, importe: r2(cantidad * precio) });
-    }
-    const subtotal = r2(lineas.reduce((s, l) => s + l.importe, 0));
-    const descuento = r2(b.descuento);
-    if (descuento > 0 && !esEncargado) falla(`Los descuentos solo los puede dar ${nombresEncargados()}`);
-    if (descuento < 0 || descuento > subtotal) falla('El descuento no es válido');
-    const total = r2(subtotal - descuento);
+    const { lineas, subtotal, descuento, total } = armarLineas(items, b.descuento, esEncargado);
     let pagoInicial = total;
     if (tipo === 'credito') {
       pagoInicial = r2(b.pago_inicial);
@@ -622,7 +640,7 @@ app.get('/api/ventas', h((req) => {
   const hasta = txt(req.query.hasta) || '9999-12-31';
   const tipos = req.query.adeudos === '1' ? `('contado','credito','adeudo')` : `('contado','credito')`;
   return db.prepare(`
-    SELECT v.id, v.fecha, v.tipo, v.total, v.pago_inicial, v.metodo, v.cancelada, v.usuario, v.cancelada_por, c.nombre AS cliente,
+    SELECT v.id, v.fecha, v.tipo, v.total, v.pago_inicial, v.metodo, v.cancelada, v.usuario, v.cancelada_por, v.apartado_id, c.nombre AS cliente,
       (SELECT GROUP_CONCAT(descripcion || CASE WHEN talla<>'' THEN ' talla ' || talla ELSE '' END ||
               CASE WHEN cantidad>1 THEN ' x' || cantidad ELSE '' END, ', ')
        FROM venta_items WHERE venta_id=v.id) AS articulos
@@ -636,6 +654,7 @@ app.post('/api/ventas/:id/cancelar', h((req) => {
   const v = db.prepare('SELECT * FROM ventas WHERE id=?').get(req.params.id);
   if (!v) falla('Venta no encontrada');
   if (v.cancelada) falla('Esa venta ya estaba cancelada');
+  if (v.apartado_id) falla(`Esta venta es la entrega del apartado #${v.apartado_id}; no se puede cancelar`);
   db.transaction(() => {
     db.prepare(`UPDATE ventas SET cancelada=1, cancelada_fecha=datetime('now','localtime') WHERE id=?`).run(v.id);
     const items = db.prepare('SELECT * FROM venta_items WHERE venta_id=? AND variante_id IS NOT NULL').all(v.id);
@@ -646,6 +665,195 @@ app.post('/api/ventas/:id/cancelar', h((req) => {
     }
   })();
   return obtenerVenta(v.id);
+}));
+
+// =====================================================================
+// APARTADOS
+// =====================================================================
+// El cliente deja un anticipo; los pares salen del inventario disponible
+// (para que no se vendan a otra persona) y se entregan cuando termina de pagar.
+// Al entregar se genera una venta de contado ligada al apartado (cuenta como
+// venta ese día, pero el dinero ya entró en la caja con cada pago).
+// Si se cancela, los pares regresan al inventario y se devuelve lo que se decida.
+const DIAS_APARTADO = 30;
+const SQL_PAGADO = `ROUND(
+    COALESCE((SELECT SUM(CASE WHEN tipo='pago' THEN monto ELSE -monto END) FROM apartado_pagos
+              WHERE apartado_id = a.id AND cancelado = 0), 0), 2)`;
+
+function obtenerApartado(id) {
+  const a = db.prepare(`
+    SELECT a.*, ${SQL_PAGADO} AS pagado, c.nombre AS cliente, c.telefono AS cliente_tel
+    FROM apartados a JOIN clientes c ON c.id = a.cliente_id WHERE a.id = ?
+  `).get(id);
+  if (!a) return null;
+  a.items = db.prepare('SELECT * FROM apartado_items WHERE apartado_id=? ORDER BY id').all(id);
+  a.pagos = db.prepare('SELECT * FROM apartado_pagos WHERE apartado_id=? ORDER BY fecha, id').all(id);
+  a.resta = a.estado === 'activo' ? r2(a.total - a.pagado) : 0;
+  return a;
+}
+function apartadoActivo(id) {
+  const a = obtenerApartado(id);
+  if (!a) falla('Apartado no encontrado');
+  if (a.estado !== 'activo') falla(`Ese apartado ya está ${a.estado}`);
+  return a;
+}
+function fechaVence(v) {
+  v = txt(v);
+  if (!v) return db.prepare(`SELECT date('now','localtime','+${DIAS_APARTADO} day') d`).get().d;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) falla('Fecha límite no válida');
+  return v;
+}
+
+app.get('/api/apartados', h((req) => {
+  const estado = ['activo', 'entregado', 'cancelado'].includes(req.query.estado) ? req.query.estado : null;
+  const cliente = req.query.cliente_id ? parseInt(req.query.cliente_id, 10) : null;
+  const q = `%${txt(req.query.q)}%`;
+  return db.prepare(`
+    SELECT a.id, a.fecha, a.total, a.vence, a.estado, a.usuario, a.cerrado, a.cerro, a.devuelto, a.venta_id,
+      c.id AS cliente_id, c.nombre AS cliente, c.telefono AS cliente_tel, ${SQL_PAGADO} AS pagado,
+      CAST(julianday(a.vence) - julianday(date('now','localtime')) AS INTEGER) AS dias,
+      (SELECT GROUP_CONCAT(descripcion || CASE WHEN talla<>'' THEN ' talla ' || talla ELSE '' END ||
+              CASE WHEN cantidad>1 THEN ' x' || cantidad ELSE '' END, ', ')
+       FROM apartado_items WHERE apartado_id=a.id) AS articulos
+    FROM apartados a JOIN clientes c ON c.id = a.cliente_id
+    WHERE (? IS NULL OR a.estado = ?) AND (? IS NULL OR a.cliente_id = ?)
+      AND (c.nombre LIKE ? OR c.telefono LIKE ? OR CAST(a.id AS TEXT) = ?)
+    ORDER BY CASE a.estado WHEN 'activo' THEN 0 ELSE 1 END,
+             CASE WHEN a.estado='activo' THEN a.vence END, a.fecha DESC
+    LIMIT 300
+  `).all(estado, estado, cliente, cliente, q, q, txt(req.query.q)).map((a) => ({ ...a, resta: a.estado === 'activo' ? r2(a.total - a.pagado) : 0 }));
+}));
+
+app.get('/api/apartados/:id', h((req) => {
+  const a = obtenerApartado(req.params.id);
+  if (!a) falla('Apartado no encontrado');
+  return a;
+}));
+
+app.post('/api/apartados', h((req) => {
+  const b = req.body;
+  const clienteId = parseInt(b.cliente_id, 10);
+  const metodo = METODOS.includes(b.metodo) ? b.metodo : 'efectivo';
+  const items = Array.isArray(b.items) ? b.items : [];
+  const esEncargado = req.usuario && req.usuario.rol === 'encargado';
+  if (!clienteId) falla('Para apartar elige a qué cliente');
+  if (!db.prepare('SELECT 1 FROM clientes WHERE id=? AND activo=1').get(clienteId)) falla('Cliente no encontrado');
+  if (!items.length) falla('El apartado no tiene artículos');
+  const vence = fechaVence(b.vence);
+  if (vence < db.prepare(`SELECT date('now','localtime') d`).get().d) falla('La fecha límite ya pasó');
+  const id = db.transaction(() => {
+    const { lineas, subtotal, descuento, total } = armarLineas(items, b.descuento, esEncargado);
+    const anticipo = r2(b.anticipo);
+    if (!(anticipo > 0)) falla('Escribe cuánto deja de anticipo');
+    if (anticipo > total) falla('El anticipo es mayor al total');
+    const a = db.prepare(`
+      INSERT INTO apartados (cliente_id, subtotal, descuento, total, vence, notas) VALUES (?,?,?,?,?,?)
+    `).run(clienteId, subtotal, descuento, total, vence, txt(b.notas));
+    const apId = a.lastInsertRowid;
+    const insItem = db.prepare(`
+      INSERT INTO apartado_items (apartado_id, variante_id, descripcion, talla, cantidad, precio, importe) VALUES (?,?,?,?,?,?,?)
+    `);
+    for (const l of lineas) {
+      insItem.run(apId, l.varianteId, l.descripcion, l.talla, l.cantidad, l.precio, l.importe);
+      if (l.varianteId) {
+        db.prepare('UPDATE variantes SET existencia = existencia - ? WHERE id=?').run(l.cantidad, l.varianteId);
+        db.prepare(`INSERT INTO movimientos_inv (variante_id, tipo, cantidad, referencia) VALUES (?, 'apartado', ?, ?)`)
+          .run(l.varianteId, -l.cantidad, 'Apartado #' + apId);
+      }
+    }
+    db.prepare(`INSERT INTO apartado_pagos (apartado_id, tipo, monto, metodo, notas) VALUES (?, 'pago', ?, ?, 'Anticipo')`)
+      .run(apId, anticipo, metodo);
+    return apId;
+  })();
+  return obtenerApartado(id);
+}));
+
+// Abono a un apartado
+app.post('/api/apartados/:id/pagos', h((req) => {
+  const a = apartadoActivo(req.params.id);
+  const monto = r2(req.body.monto);
+  const metodo = METODOS.includes(req.body.metodo) ? req.body.metodo : 'efectivo';
+  if (!(monto > 0)) falla('El abono debe ser mayor a cero');
+  if (monto > a.resta + 0.009) falla(`El abono (${'$' + monto.toFixed(2)}) es mayor a lo que resta (${'$' + a.resta.toFixed(2)})`);
+  const r = db.prepare(`INSERT INTO apartado_pagos (apartado_id, tipo, monto, metodo, notas) VALUES (?, 'pago', ?, ?, ?)`)
+    .run(a.id, monto, metodo, txt(req.body.notas));
+  return { ...obtenerApartado(a.id), pago_id: r.lastInsertRowid };
+}));
+
+// Cancelar un pago capturado por error (solo encargados)
+app.post('/api/apartados/pagos/:id/cancelar', h((req) => {
+  const p = db.prepare('SELECT * FROM apartado_pagos WHERE id=?').get(req.params.id);
+  if (!p) falla('Pago no encontrado');
+  if (p.cancelado) falla('Ese pago ya estaba cancelado');
+  if (p.tipo !== 'pago') falla('Las devoluciones no se pueden cancelar');
+  apartadoActivo(p.apartado_id);
+  db.prepare('UPDATE apartado_pagos SET cancelado=1 WHERE id=?').run(p.id);
+  return obtenerApartado(p.apartado_id);
+}));
+
+// Cambiar la fecha límite (solo encargados)
+app.post('/api/apartados/:id/vence', h((req) => {
+  const a = apartadoActivo(req.params.id);
+  const vence = fechaVence(req.body.vence);
+  db.prepare('UPDATE apartados SET vence=? WHERE id=?').run(vence, a.id);
+  return obtenerApartado(a.id);
+}));
+
+// Entregar: si falta algo, se cobra en ese momento. Genera la venta.
+app.post('/api/apartados/:id/entregar', h((req) => {
+  const ventaId = db.transaction(() => {
+    const a = apartadoActivo(req.params.id);
+    const monto = r2(req.body.monto);
+    const metodo = METODOS.includes(req.body.metodo) ? req.body.metodo : 'efectivo';
+    if (monto < 0) falla('El pago no puede ser negativo');
+    if (monto > a.resta + 0.009) falla(`El pago es mayor a lo que resta ($${a.resta.toFixed(2)})`);
+    if (monto > 0) {
+      db.prepare(`INSERT INTO apartado_pagos (apartado_id, tipo, monto, metodo, notas) VALUES (?, 'pago', ?, ?, 'Liquidación al entregar')`)
+        .run(a.id, monto, metodo);
+    }
+    const falta = r2(a.resta - monto);
+    if (falta > 0.009) falla(`Todavía faltan $${falta.toFixed(2)} para poder entregar`);
+    const ultimo = db.prepare(`SELECT metodo FROM apartado_pagos WHERE apartado_id=? AND tipo='pago' AND cancelado=0 ORDER BY id DESC LIMIT 1`).get(a.id);
+    const v = db.prepare(`
+      INSERT INTO ventas (tipo, cliente_id, subtotal, descuento, total, pago_inicial, metodo, notas, apartado_id)
+      VALUES ('contado', ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(a.cliente_id, a.subtotal, a.descuento, a.total, a.total, ultimo ? ultimo.metodo : 'efectivo', `Entrega del apartado #${a.id}`, a.id);
+    const vid = v.lastInsertRowid;
+    const insItem = db.prepare(`
+      INSERT INTO venta_items (venta_id, variante_id, descripcion, talla, cantidad, precio, importe) VALUES (?,?,?,?,?,?,?)
+    `);
+    // El inventario ya se descontó al apartar
+    for (const i of a.items) insItem.run(vid, i.variante_id, i.descripcion, i.talla, i.cantidad, i.precio, i.importe);
+    db.prepare(`UPDATE apartados SET estado='entregado', venta_id=?, cerrado=datetime('now','localtime'), cerro=? WHERE id=?`)
+      .run(vid, req.usuario ? req.usuario.nombre : null, a.id);
+    return vid;
+  })();
+  return { apartado: obtenerApartado(db.prepare('SELECT apartado_id FROM ventas WHERE id=?').get(ventaId).apartado_id), venta: obtenerVenta(ventaId) };
+}));
+
+// Cancelar (solo encargados): los pares regresan al inventario y se devuelve lo indicado
+app.post('/api/apartados/:id/cancelar', h((req) => {
+  db.transaction(() => {
+    const a = apartadoActivo(req.params.id);
+    const devolver = r2(req.body.devolver);
+    const metodo = METODOS.includes(req.body.metodo) ? req.body.metodo : 'efectivo';
+    if (devolver < 0) falla('La devolución no puede ser negativa');
+    if (devolver > a.pagado + 0.009) falla(`No se puede devolver más de lo que pagó ($${a.pagado.toFixed(2)})`);
+    for (const i of a.items) {
+      if (!i.variante_id) continue;
+      db.prepare('UPDATE variantes SET existencia = existencia + ? WHERE id=?').run(i.cantidad, i.variante_id);
+      db.prepare(`INSERT INTO movimientos_inv (variante_id, tipo, cantidad, referencia) VALUES (?, 'apartado-cancelado', ?, ?)`)
+        .run(i.variante_id, i.cantidad, 'Cancelación apartado #' + a.id);
+    }
+    if (devolver > 0) {
+      db.prepare(`INSERT INTO apartado_pagos (apartado_id, tipo, monto, metodo, notas) VALUES (?, 'devolucion', ?, ?, ?)`)
+        .run(a.id, devolver, metodo, txt(req.body.notas) || 'Devolución al cancelar');
+    }
+    db.prepare(`UPDATE apartados SET estado='cancelado', devuelto=?, cerrado=datetime('now','localtime'), cerro=?,
+                notas=CASE WHEN ?<>'' THEN TRIM(notas || ' · ' || ?, ' ·') ELSE notas END WHERE id=?`)
+      .run(devolver, req.usuario ? req.usuario.nombre : null, txt(req.body.motivo), txt(req.body.motivo), a.id);
+  })();
+  return obtenerApartado(req.params.id);
 }));
 
 // =====================================================================
@@ -675,7 +883,7 @@ app.get('/api/corte', h((req) => {
   const fecha = txt(req.query.fecha) || db.prepare(`SELECT date('now','localtime') d`).get().d;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) falla('Fecha no válida');
   const porMetodo = () => Object.fromEntries(METODOS.map((m) => [m, 0]));
-  const entradas = { contado: porMetodo(), enganches: porMetodo(), abonos: porMetodo() };
+  const entradas = { contado: porMetodo(), enganches: porMetodo(), abonos: porMetodo(), apartados: porMetodo() };
 
   const ventas = db.prepare(`
     SELECT v.*, c.nombre AS cliente FROM ventas v LEFT JOIN clientes c ON c.id=v.cliente_id
@@ -687,7 +895,8 @@ app.get('/api/corte', h((req) => {
     v.items = itemsStmt.all(v.id);
     if (v.cancelada) { canceladas++; continue; }
     piezas += v.items.reduce((s, i) => s + i.cantidad, 0);
-    if (v.tipo === 'contado') { ventaContado += v.total; entradas.contado[v.metodo] += v.total; }
+    // La entrega de un apartado cuenta como venta, pero su dinero ya entró con los pagos del apartado
+    if (v.tipo === 'contado') { ventaContado += v.total; if (!v.apartado_id) entradas.contado[v.metodo] += v.total; }
     else { ventaCredito += v.total; entradas.enganches[v.metodo] += v.pago_inicial; }
   }
   const abonos = db.prepare(`
@@ -695,6 +904,12 @@ app.get('/api/corte', h((req) => {
     WHERE date(a.fecha)=? ORDER BY a.fecha
   `).all(fecha);
   for (const a of abonos) if (!a.cancelado) entradas.abonos[a.metodo] += a.monto;
+  const pagosApartados = db.prepare(`
+    SELECT p.*, a.cliente_id, c.nombre AS cliente FROM apartado_pagos p
+    JOIN apartados a ON a.id=p.apartado_id JOIN clientes c ON c.id=a.cliente_id
+    WHERE date(p.fecha)=? ORDER BY p.fecha
+  `).all(fecha);
+  for (const p of pagosApartados) if (!p.cancelado) entradas.apartados[p.metodo] += p.tipo === 'pago' ? p.monto : -p.monto;
   const gastos = db.prepare(`SELECT * FROM gastos WHERE date(fecha)=? ORDER BY fecha`).all(fecha);
   const totalGastos = gastos.filter((g) => !g.cancelado).reduce((s, g) => s + g.monto, 0);
 
@@ -728,7 +943,7 @@ app.get('/api/corte', h((req) => {
       ingreso_total: r2(METODOS.reduce((s, m) => s + totalPorMetodo[m], 0)),
       efectivo_en_caja: efectivoMovs,
     },
-    ventas, abonos, gastos,
+    ventas, abonos, gastos, apartados: pagosApartados,
   };
 }));
 
@@ -872,7 +1087,7 @@ app.post('/api/respaldos', async (req, res) => {
 app.get('/api/sistema/conteo', h(() => {
   const n = (t, w = '') => db.prepare(`SELECT COUNT(*) AS n FROM ${t} ${w}`).get().n;
   return {
-    ventas: n('ventas'), abonos: n('abonos'), gastos: n('gastos'), cajas: n('cajas'),
+    ventas: n('ventas'), abonos: n('abonos'), gastos: n('gastos'), cajas: n('cajas'), apartados: n('apartados'),
     clientes: n('clientes'), modelos: n('productos'), tallas: n('variantes'),
     piezas: db.prepare('SELECT COALESCE(SUM(existencia),0) AS n FROM variantes').get().n,
   };
@@ -894,6 +1109,9 @@ app.post('/api/sistema/poner-en-cero', async (req, res) => {
     setUsuario(req.usuario);
     db.transaction(() => {
       db.exec(`
+        DELETE FROM apartado_pagos;
+        DELETE FROM apartado_items;
+        DELETE FROM apartados;
         DELETE FROM venta_items;
         DELETE FROM ventas;
         DELETE FROM abonos;

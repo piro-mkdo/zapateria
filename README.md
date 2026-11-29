@@ -19,9 +19,17 @@ El mismo comando sirve para instalar la primera vez y para actualizar.
 - Si un día no se cerró la caja, Inicio lo avisa.
 - Apoyo no ve los totales de venta ni cuánto debería haber hasta que cierra la caja (conteo a ciegas).
 
+## Apartados
+- En **Vender**, elige **🏷️ Apartado**, el cliente, el anticipo y la fecha límite (por omisión, 30 días).
+- Los pares apartados salen del inventario disponible para que no se vendan a otra persona.
+- En **Apartados** se ven los pendientes, los que están por vencer y los vencidos. Desde cada apartado se abona, se entrega (cobrando lo que resta) o se cancela.
+- Al **entregar** se genera una venta de contado de ese día (cuenta en reportes), pero el dinero ya entró a la caja con cada pago del apartado.
+- Al **cancelar** (solo encargados), los pares regresan al inventario y se registra cuánto se le devolvió al cliente; si es en efectivo, sale de la caja de ese día.
+- Anticipos, abonos y devoluciones de apartados aparecen en el corte del día en su propio renglón.
+
 ## Usuarios
 - Al abrir el sistema se elige quién atiende (Martín, Claudia o Apoyo) y se escribe su NIP de 4 números. La primera vez, cada quien crea el suyo.
-- **Encargados** pueden todo. **Apoyo** puede vender, fiar, cobrar abonos, registrar gastos y entradas de mercancía, y capturar el fondo y el conteo de caja; no puede cancelar, bajar precios, dar descuentos, editar modelos, ajustar inventario ni ver reportes, respaldos o usuarios.
+- **Encargados** pueden todo. **Apoyo** puede vender, fiar, cobrar abonos, apartar, abonar y entregar apartados, registrar gastos y entradas de mercancía, y capturar el fondo y el conteo de caja; no puede cancelar, bajar precios, dar descuentos, editar modelos, ajustar inventario ni ver reportes, respaldos o usuarios.
 - Cada venta, abono, gasto y movimiento de inventario guarda quién lo hizo.
 - Si alguien olvida su NIP, un encargado entra a **Usuarios → Borrar NIP**.
 
@@ -30,7 +38,7 @@ El mismo comando sirve para instalar la primera vez y para actualizar.
 - Respaldos: `~/zapateria-datos/respaldos/`. Se guarda uno automático cada día y se conservan los últimos 60. Además, el instalador guarda uno antes de cada actualización y conserva solo los 5 más recientes.
 
 ## Poner el sistema en cero
-**Respaldos → Poner en cero…** (solo encargados). Borra ventas, fiados, abonos, gastos, cortes de caja y el historial de inventario; conserva modelos, tallas y precios pero deja las existencias en 0. Opcionalmente borra también los clientes. Usuarios y NIP no cambian. Antes de borrar guarda un respaldo `zapateria-FECHA-antes-de-poner-en-cero-HHMMSS.db` (y lo sube a Drive si está conectado). Hay que escribir BORRAR para confirmar.
+**Respaldos → Poner en cero…** (solo encargados). Borra ventas, fiados, abonos, apartados, gastos, cortes de caja y el historial de inventario; conserva modelos, tallas y precios pero deja las existencias en 0. Opcionalmente borra también los clientes. Usuarios y NIP no cambian. Antes de borrar guarda un respaldo `zapateria-FECHA-antes-de-poner-en-cero-HHMMSS.db` (y lo sube a Drive si está conectado). Hay que escribir BORRAR para confirmar.
 
 ## Comandos útiles
 ```bash
