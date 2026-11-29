@@ -27,6 +27,22 @@ El mismo comando sirve para instalar la primera vez y para actualizar.
 - Al **cancelar** (solo encargados), los pares regresan al inventario y se registra cuánto se le devolvió al cliente; si es en efectivo, sale de la caja de ese día.
 - Anticipos, abonos y devoluciones de apartados aparecen en el corte del día en su propio renglón.
 
+## Cambios y devoluciones
+- Desde cualquier venta (**Ventas**, **Corte** o la ficha del cliente) → **↩️ Cambio o devolución**.
+- Se marca qué pares regresa (vuelven al inventario) y, si se lleva otros, se buscan y se agregan. Cada par regresado vale lo que realmente se pagó (con el descuento de la venta).
+- Si lo nuevo cuesta más, paga la diferencia (o se le fía). Si cuesta menos o solo devuelve, el sobrante se le devuelve en dinero o se abona a su cuenta.
+- **Apoyo** puede hacer cambios; **devolver dinero** solo los encargados.
+- El corte muestra el dinero devuelto y la diferencia cobrada; los reportes restan las devoluciones de las ventas y de la utilidad.
+- Una venta con cambios ya no se puede cancelar.
+
+## Préstamos a otras tiendas
+- **🤝 Préstamos → Prestar pares** (solo encargados): a quién (se da de alta como cliente), qué pares y a qué precio se los dejan si se quedan (se propone el costo).
+- Los pares salen del inventario disponible. Inicio avisa cuando hay pares prestados desde hace 7 días o más.
+- **Regresó o pagó…**: por cada par se marca si regresó (vuelve al inventario) o si lo paga (ahora o a su cuenta como fiado). Puede hacerse en partes; cuando no queda nada pendiente, el préstamo se cierra.
+
+## Bloqueo automático
+- Si nadie usa la laptop en 15 minutos, el sistema sale solo y pide el NIP. Lo que esté en el carrito de venta no se pierde.
+
 ## Botón de pánico
 - Se activa apretando **F9 tres veces seguidas** en la ventana del sistema, en cualquier pantalla y aunque nadie haya entrado.
 - Manda un aviso por **Telegram** (quién estaba en el sistema, hora y dirección) y luego **3 fotos** de la cámara de la laptop. No cambia nada en la pantalla; solo aparece un puntito verde junto a la hora cuando el aviso salió.

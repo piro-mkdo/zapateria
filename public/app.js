@@ -102,7 +102,7 @@ async function navegar() {
   const hash = location.hash.replace(/^#\/?/, '') || 'inicio';
   const [nombreCrudo, ...params] = hash.split('/');
   const nombre = nombreCrudo.split('?')[0];
-  $$('.menu a').forEach((a) => a.classList.toggle('activo', a.dataset.ruta === nombre || (nombre === 'cliente' && a.dataset.ruta === 'clientes') || (nombre === 'producto' && a.dataset.ruta === 'inventario') || (nombre === 'apartado' && a.dataset.ruta === 'apartados')));
+  $$('.menu a').forEach((a) => a.classList.toggle('activo', a.dataset.ruta === nombre || (nombre === 'cliente' && a.dataset.ruta === 'clientes') || (nombre === 'producto' && a.dataset.ruta === 'inventario') || (nombre === 'apartado' && a.dataset.ruta === 'apartados') || (nombre === 'prestamo' && a.dataset.ruta === 'prestamos')));
   const vista = rutas[nombre] || rutas.inicio;
   cerrarModal();
   app.innerHTML = '<div class="vacio">Cargando…</div>';
@@ -138,12 +138,36 @@ function buscadorClientes(contenedor, alElegir) {
   $('[data-nuevo]', contenedor).onclick = () => formCliente(null, (c) => alElegir(c), inp.value.trim());
 }
 
+// Buscador de productos reutilizable: al tocar una talla con existencia llama alElegir(producto, variante)
+function selectorProductos(contenedor, alElegir) {
+  contenedor.innerHTML = `<input class="crecer" placeholder="Busca por marca, modelo o color…" data-sp style="width:100%">
+    <div class="lista-scroll" data-res style="max-height:260px;margin-top:8px"></div>`;
+  const inp = $('[data-sp]', contenedor), res = $('[data-res]', contenedor);
+  let t;
+  const buscar = async () => {
+    const q = inp.value.trim();
+    if (!q) { res.innerHTML = ''; return; }
+    const lista = await GET('/api/productos?q=' + encodeURIComponent(q));
+    res.innerHTML = lista.length ? lista.slice(0, 20).map((p) => `<div class="resultado-prod">
+      <div class="entre"><b>${esc(nombreProd(p))}</b><span>${$m(p.precio)}</span></div>
+      <div class="tallas" style="margin-top:6px">${p.tallas.map((t) => `<div class="talla ${t.existencia <= 0 ? 'agotada' : ''}" data-p="${p.id}" data-t="${esc(t.talla)}"><b>${esc(t.talla)}</b><small>${t.existencia}</small></div>`).join('')}</div></div>`).join('')
+      : '<div class="vacio">No hay productos con ese nombre.</div>';
+    $$('.talla:not(.agotada)', res).forEach((el) => el.onclick = async () => {
+      const prod = await GET('/api/productos/' + el.dataset.p);
+      alElegir(prod, prod.variantes.find((x) => x.talla === el.dataset.t));
+    });
+  };
+  inp.oninput = () => { clearTimeout(t); t = setTimeout(buscar, 200); };
+  inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); buscar(); } };
+}
+
 // =====================================================================
 // INICIO
 // =====================================================================
 rutas.inicio = async () => {
   const [d, deudores] = await Promise.all([GET('/api/inicio'), GET('/api/clientes?deudores=1')]);
   const ap = d.apartados || { activos: 0, vencidos: 0, por_vencer: 0 };
+  const pr = d.prestamos || { abiertos: 0, pares: 0, dias: 0 };
   const cj = d.caja;
   const estadoCaja = !cj || !cj.abierta
     ? `<div class="panel caja-estado aviso-caja"><div><b>🔓 La caja de hoy no se ha abierto</b><div class="chico suave">Indiquen con cuánto efectivo empiezan el día.</div></div><button class="prim" data-abrir>Abrir caja</button></div>`
@@ -156,6 +180,7 @@ rutas.inicio = async () => {
     ${d.sinCerrar.map((f) => `<div class="panel caja-estado aviso-caja"><div>⚠️ <b>El ${DIAS[new Date(f + 'T12:00').getDay()]} ${fFecha(f, false)} no se cerró la caja.</b> <span class="chico suave">Capturen lo que contaron ese día.</span></div><a class="btn" href="#/corte/${f}">Ir a ese corte</a></div>`).join('')}
     ${estadoCaja}
     ${ap.vencidos ? `<div class="panel caja-estado aviso-caja"><div>🏷️ <b>${ap.vencidos === 1 ? 'Hay 1 apartado vencido' : `Hay ${ap.vencidos} apartados vencidos`}.</b> <span class="chico suave">Llamen al cliente o decidan si se cancela.</span></div><a class="btn" href="#/apartados">Ver apartados</a></div>` : ''}
+    ${pr.pares && pr.dias >= 7 ? `<div class="panel caja-estado aviso-caja"><div>🤝 <b>Hay ${pr.pares} ${pr.pares === 1 ? 'par prestado' : 'pares prestados'}; el más antiguo desde hace ${pr.dias} días.</b> <span class="chico suave">Pregunten si los van a regresar o a pagar.</span></div><a class="btn" href="#/prestamos">Ver préstamos</a></div>` : ''}
     <div class="fila" style="margin-bottom:16px">
       <a class="btn prim" href="#/vender" style="padding:12px 20px;font-size:16px">🛒 Nueva venta</a>
       <button data-abono style="padding:12px 20px;font-size:16px">💰 Registrar abono</button>
@@ -173,6 +198,7 @@ rutas.inicio = async () => {
         ${d.agotados ? `<div class="chico rojo">${d.agotados} ${d.agotados === 1 ? 'talla se agotó' : 'tallas se agotaron'}</div>` : ''}</div>
       <div class="tarjeta clic" data-ir="#/apartados"><div class="etq">🏷️ Apartados pendientes</div><div class="num">${ap.activos}</div>
         ${ap.vencidos ? `<div class="chico rojo">${ap.vencidos} ${ap.vencidos === 1 ? 'vencido' : 'vencidos'}</div>` : ''}${ap.por_vencer ? `<div class="chico" style="color:#8a5f08">${ap.por_vencer} por vencer (3 días)</div>` : ''}</div>
+      ${pr.pares ? `<div class="tarjeta clic" data-ir="#/prestamos"><div class="etq">🤝 Pares prestados</div><div class="num">${pr.pares}</div><div class="chico suave">${pr.abiertos} ${pr.abiertos === 1 ? 'préstamo' : 'préstamos'} · el más antiguo hace ${pr.dias} ${pr.dias === 1 ? 'día' : 'días'}</div></div>` : ''}
     </div>
     <div class="panel">
       <div class="entre"><h2>Quién debe más</h2><a href="#/clientes?deudores" class="chico">Ver todos</a></div>
@@ -500,7 +526,7 @@ async function imagenEstadoCuenta(c) {
         : `Compra #${m.id}: ` + m.items.map((i) => i.descripcion + (i.talla ? ' talla ' + i.talla : '') + (i.cantidad > 1 ? ' x' + i.cantidad : '')).join(', ');
       return { fecha: fFecha(m.fecha, false), lineas: partir(desc, 22),
         sub: m.pago_inicial > 0 ? partir(`Total ${$m(m.total)} − enganche ${$m(m.pago_inicial)}`, 18) : [],
-        cargo: $m(m.total - m.pago_inicial), abono: '', saldo: $m(m.saldo) };
+        cargo: m.total < 0 ? '' : $m(m.total - m.pago_inicial), abono: m.total < 0 ? $m(-m.total) : '', saldo: $m(m.saldo) };
     }
     return { fecha: fFecha(m.fecha, false), lineas: partir(`Abono (${METODOS[m.metodo]})`, 22), sub: [], cargo: '', abono: $m(m.monto), saldo: $m(m.saldo) };
   });
@@ -579,10 +605,11 @@ function textoNota(v) {
   if (v.cliente) L.push(`Cliente: ${v.cliente}`);
   if (v.usuario) L.push(`Le atendió: ${v.usuario}`);
   L.push('');
-  v.items.forEach((i) => L.push(`• ${i.cantidad} ${i.descripcion}${i.talla ? ' talla ' + i.talla : ''}: ${$m(i.importe)}`));
+  v.items.forEach((i) => L.push(`• ${i.cantidad} ${i.descripcion}${i.talla ? ' talla ' + i.talla : ''}: ${$m(i.importe)}${i.devuelto ? ` (regresó ${i.devuelto})` : ''}`));
   L.push('');
   if (v.descuento > 0) L.push(`Subtotal: ${$m(v.subtotal)}`, `Descuento: -${$m(v.descuento)}`);
   L.push(`*TOTAL: ${$m(v.total)}*`);
+  if (v.credito_devolucion > 0) L.push(`Pagado con lo regresado: ${$m(v.credito_devolucion)}`);
   if (v.apartado_id) {
     L.push(`Pagado en el apartado #${v.apartado_id} ✅`);
   } else if (v.tipo === 'contado') {
@@ -604,9 +631,10 @@ function htmlNota(v) {
   return `<div class="nota">
     <div style="text-align:center"><img src="/logo.png" alt="${NEGOCIO}" class="nota-logo"><br>Nota #${v.id}<br>${fFecha(v.fecha)}</div><hr>
     ${v.cliente ? `Cliente: ${esc(v.cliente)}<br>` : ''}${v.usuario ? `Atendió: ${esc(v.usuario)}<br>` : ''}
-    <table>${v.items.map((i) => `<tr><td>${i.cantidad} ${esc(i.descripcion)}${i.talla ? ' talla ' + esc(i.talla) : ''}</td><td style="text-align:right">${$m(i.importe)}</td></tr>`).join('')}</table><hr>
+    <table>${v.items.map((i) => `<tr><td>${i.cantidad} ${esc(i.descripcion)}${i.talla ? ' talla ' + esc(i.talla) : ''}${i.devuelto ? ` <i>(regresó ${i.devuelto})</i>` : ''}</td><td style="text-align:right">${$m(i.importe)}</td></tr>`).join('')}</table><hr>
     ${v.descuento > 0 ? `Subtotal: ${$m(v.subtotal)}<br>Descuento: -${$m(v.descuento)}<br>` : ''}
     <b>TOTAL: ${$m(v.total)}</b><br>
+    ${v.credito_devolucion > 0 ? `Pagado con lo regresado: ${$m(v.credito_devolucion)}<br>` : ''}
     ${v.apartado_id ? `Pagado en el apartado #${v.apartado_id}` : v.tipo === 'contado'
       ? `Pagado (${METODOS[v.metodo]})${v.recibido != null ? `<br>Recibido: ${$m(v.recibido)}<br>Cambio: ${$m(r2(v.recibido - v.total))}` : ''}${v.cliente_id && v.saldo_anterior > 0 ? `<hr>Saldo pendiente de su cuenta: <b>${$m(v.saldo_anterior)}</b>` : ''}`
       : `<hr><table>
@@ -616,6 +644,8 @@ function htmlNota(v) {
           <tr><td><b>= Saldo pendiente</b></td><td style="text-align:right"><b>${$m(v.saldo_despues)}</b></td></tr></table>
         ${!v.cancelada && v.saldo_cliente !== v.saldo_despues ? `<div class="chico">Saldo al día de hoy: ${$m(v.saldo_cliente)}</div>` : ''}`}
     ${v.cancelada ? `<br><b>*** CANCELADA ***</b>${v.cancelada_por ? ' por ' + esc(v.cancelada_por) : ''}` : ''}
+    ${v.devoluciones && v.devoluciones.length ? `<hr>${v.devoluciones.map((d) => `↩️ Cambio #${d.id} · ${fFecha(d.fecha, false)}: regresó ${$m(d.valor)}`).join('<br>')}` : ''}
+    ${v.de_cambio ? `<hr>↩️ Cambio #${v.de_cambio.id} de la venta #${v.de_cambio.venta_id}` : ''}
     <hr><div style="text-align:center">¡Gracias por su compra!</div></div>`;
 }
 
@@ -624,7 +654,9 @@ function mostrarVenta(v, { recienHecha = false, cambio = null, alCambiar } = {})
     ${recienHecha ? `<h2 class="verde-t">✔ Venta registrada</h2>${cambio != null && cambio > 0 ? `<p style="font-size:22px">Cambio: <b>${$m(cambio)}</b></p>` : ''}` : `<h2>Venta #${v.id}</h2>`}
     ${htmlNota(v)}
     <div class="fila fin no-imprimir" style="margin-top:16px">
-      ${!recienHecha && !v.cancelada && v.tipo !== 'adeudo' && !v.apartado_id ? '<button class="peligro solo-enc" data-cancelar>Cancelar venta</button>' : ''}
+      ${!recienHecha && !v.cancelada && v.tipo !== 'adeudo' && !v.apartado_id && !v.prestamo_id && !(v.credito_devolucion > 0) && !(v.devoluciones || []).length ? '<button class="peligro solo-enc" data-cancelar>Cancelar venta</button>' : ''}
+      ${!v.cancelada && ['contado', 'credito'].includes(v.tipo) && !v.prestamo_id && v.items.some((i) => i.cantidad > i.devuelto) ? '<button data-cambio>↩️ Cambio o devolución</button>' : ''}
+      ${v.prestamo_id ? `<a class="btn" href="#/prestamo/${v.prestamo_id}" data-x2>Ver préstamo</a>` : ''}
       ${v.apartado_id ? `<a class="btn" href="#/apartado/${v.apartado_id}" data-x2>Ver apartado</a>` : ''}
       ${v.cliente_id ? `<a class="btn" href="#/cliente/${v.cliente_id}" data-x2>Ver cliente</a>` : ''}
       ${botonesWhats()}
@@ -635,6 +667,7 @@ function mostrarVenta(v, { recienHecha = false, cambio = null, alCambiar } = {})
   caja.querySelectorAll('[data-x2]').forEach((a) => a.addEventListener('click', cerrarModal));
   caja.querySelector('[data-imprimir]').onclick = () => window.print();
   conectarWhats(caja, v.cliente_tel, () => textoNota(v));
+  caja.querySelector('[data-cambio]')?.addEventListener('click', () => formCambio(v, alCambiar));
   caja.querySelector('[data-cancelar]')?.addEventListener('click', async () => {
     if (!(await confirmar(`Se cancelará la venta #${v.id} por ${$m(v.total)}. Los zapatos regresan al inventario${v.tipo === 'credito' ? ' y se le quita el cargo al cliente' : ''}. Si pagó algo en ese momento, devuélveselo.`, 'Sí, cancelar venta'))) return;
     try { await POST(`/api/ventas/${v.id}/cancelar`); aviso('Venta cancelada'); alCambiar ? alCambiar() : navegar(); } catch (e) { err(e); }
@@ -776,7 +809,7 @@ function formAbono(c, alGuardar) {
 }
 
 rutas.cliente = async (id) => {
-  const [c, aps] = await Promise.all([GET('/api/clientes/' + id), GET('/api/apartados?cliente_id=' + id)]);
+  const [c, aps, prs] = await Promise.all([GET('/api/clientes/' + id), GET('/api/apartados?cliente_id=' + id), GET('/api/prestamos?cliente_id=' + id)]);
   app.innerHTML = `
     <div class="entre no-imprimir"><a href="#/clientes" class="chico">← Clientes</a></div>
     <div class="solo-imprimir" style="text-align:center;margin-bottom:10px"><img src="/logo.png" alt="${NEGOCIO}" style="width:120px;height:120px"><div style="font-weight:700;font-size:20px">Estado de cuenta · ${fFecha(`${isoDia()} 00:00`, false)}</div></div>
@@ -788,6 +821,7 @@ rutas.cliente = async (id) => {
       <button class="verde" id="abonar" ${c.saldo <= 0 ? 'disabled' : ''}>💰 Registrar abono</button>
       <button id="fiar">🛒 Venderle</button>
       <button id="apartarle">🏷️ Apartarle</button>
+      <button id="prestarle" class="solo-enc">🤝 Prestarle pares</button>
       <button id="adeudo" class="solo-enc">📒 Agregar saldo del cuaderno</button>
       <button id="editar">✏️ Editar datos</button>
       <button id="imprimir">🖨️ Estado de cuenta</button>
@@ -800,10 +834,10 @@ rutas.cliente = async (id) => {
       ${c.movimientos.map((m) => m.clase === 'cargo' ? `
         <tr class="${m.cancelado ? 'cancelado' : ''}">
           <td>${fFecha(m.fecha)}</td>
-          <td>${m.tipo === 'adeudo' ? '📒 ' + esc(m.notas) : `🛒 Compra #${m.id}: ${m.items.map((i) => esc(i.descripcion) + (i.talla ? ' talla ' + esc(i.talla) : '') + (i.cantidad > 1 ? ' x' + i.cantidad : '')).join(', ')}`}
-            ${quien(m.usuario)}${m.pago_inicial > 0 ? `<div class="chico suave">Total ${$m(m.total)} − enganche ${$m(m.pago_inicial)}</div>` : ''}</td>
-          <td class="num">${$m(m.total - m.pago_inicial)}</td><td></td><td class="num">${m.cancelado ? '' : $m(m.saldo)}</td>
-          <td class="no-imprimir">${m.tipo !== 'adeudo' ? `<button class="chico" data-venta="${m.id}">Ver</button>` : !m.cancelado ? `<button class="chico peligro solo-enc" data-canc-adeudo="${m.id}">Cancelar</button>` : ''}</td>
+          <td>${m.tipo === 'adeudo' ? (m.total < 0 ? '↩️ ' : '📒 ') + esc(m.notas) : `🛒 Compra #${m.id}: ${m.items.map((i) => esc(i.descripcion) + (i.talla ? ' talla ' + esc(i.talla) : '') + (i.cantidad > 1 ? ' x' + i.cantidad : '')).join(', ')}`}
+            ${quien(m.usuario)}${m.pago_inicial > 0 ? `<div class="chico suave">Total ${$m(m.total)} − ${(m.notas || '').startsWith('Cambio #') ? 'lo regresado' : 'enganche'} ${$m(m.pago_inicial)}</div>` : ''}</td>
+          ${m.total < 0 ? `<td></td><td class="num verde-t">${$m(-m.total)}</td>` : `<td class="num">${$m(m.total - m.pago_inicial)}</td><td></td>`}<td class="num">${m.cancelado ? '' : $m(m.saldo)}</td>
+          <td class="no-imprimir">${m.tipo !== 'adeudo' ? `<button class="chico" data-venta="${m.id}">Ver</button>` : !m.cancelado && m.total > 0 ? `<button class="chico peligro solo-enc" data-canc-adeudo="${m.id}">Cancelar</button>` : ''}</td>
         </tr>` : `
         <tr class="${m.cancelado ? 'cancelado' : ''}">
           <td>${fFecha(m.fecha)}</td><td>💰 Abono (${METODOS[m.metodo]})${m.notas ? ' · ' + esc(m.notas) : ''}${quien(m.usuario)}</td>
@@ -816,6 +850,10 @@ rutas.cliente = async (id) => {
       ${aps.map((a) => `<tr class="clic ${a.estado === 'cancelado' ? 'cancelado' : ''}" data-ap="${a.id}"><td>${fFecha(a.fecha, false)}</td><td>Apartado #${a.id} <span class="chico">${esc(a.articulos || '')}</span></td>
         <td>${etiquetaApartado(a)}</td><td class="num">${a.estado === 'activo' ? `resta <b class="rojo">${$m(a.resta)}</b>` : $m(a.total)}</td></tr>`).join('')}
     </tbody></table></div>` : ''}
+    ${prs.length ? `<div class="panel no-imprimir"><h2>🤝 Préstamos</h2><table><tbody>
+      ${prs.map((p) => `<tr class="clic" data-pr="${p.id}"><td>${fFecha(p.fecha, false)}</td><td>Préstamo #${p.id} <span class="chico">${esc(p.articulos || '')}</span></td>
+        <td>${p.estado === 'abierto' ? `<span class="etiqueta amarilla">${p.pendientes} pendientes</span>` : '<span class="etiqueta verde">Cerrado</span>'}</td></tr>`).join('')}
+    </tbody></table></div>` : ''}
     ${c.contado.length ? `<div class="panel no-imprimir"><h2>Compras de contado</h2><table><tbody>
       ${c.contado.map((v) => `<tr class="clic ${v.cancelada ? 'cancelado' : ''}" data-venta="${v.id}"><td>${fFecha(v.fecha)}</td><td>Venta #${v.id}</td><td class="num">${$m(v.total)}</td></tr>`).join('')}
     </tbody></table></div>` : ''}`;
@@ -823,6 +861,8 @@ rutas.cliente = async (id) => {
   $('#abonar').onclick = () => formAbono(c, recargar);
   $('#fiar').onclick = () => { carrito.cliente = { id: c.id, nombre: c.nombre, saldo: c.saldo }; carrito.tipo = 'credito'; location.hash = '#/vender'; };
   $('#apartarle').onclick = () => { carrito.cliente = { id: c.id, nombre: c.nombre, saldo: c.saldo }; carrito.tipo = 'apartado'; location.hash = '#/vender'; };
+  $$('tr[data-pr]').forEach((tr) => tr.onclick = () => location.hash = '#/prestamo/' + tr.dataset.pr);
+  $('#prestarle').onclick = () => formPrestamo({ id: c.id, nombre: c.nombre });
   $$('tr[data-ap]').forEach((tr) => tr.onclick = () => location.hash = '#/apartado/' + tr.dataset.ap);
   $('#editar').onclick = () => formCliente(c, recargar);
   $('#imprimir').onclick = imprimirPagina;
@@ -837,6 +877,7 @@ rutas.cliente = async (id) => {
         const f = fFecha(m.fecha, false);
         if (m.clase === 'cargo') {
           const art = m.tipo === 'adeudo' ? m.notas : m.items.map((i) => i.descripcion + (i.talla ? ' talla ' + i.talla : '')).join(', ');
+          if (m.total < 0) { L.push(`↩️ ${f} · ${art}`, `   −${$m(-m.total)} → saldo ${$m(m.saldo)}`); return; }
           L.push(`🛒 ${f} · ${m.tipo === 'adeudo' ? art : 'Compra: ' + art}`);
           L.push(m.pago_inicial > 0 ? `   +${$m(m.total)} − enganche ${$m(m.pago_inicial)} → saldo ${$m(m.saldo)}` : `   +${$m(m.total)} → saldo ${$m(m.saldo)}`);
         } else {
@@ -1112,6 +1153,295 @@ rutas.apartado = async (id) => {
 };
 
 // =====================================================================
+// CAMBIOS Y DEVOLUCIONES
+// =====================================================================
+function formCambio(v, alTerminar) {
+  const factor = v.subtotal > 0 ? v.total / v.subtotal : 1;
+  const disp = v.items.filter((i) => i.cantidad > i.devuelto).map((i) => ({ ...i, unit: r2(i.precio * factor), regresa: 0 }));
+  const lleva = [];
+  const st = { favor: v.tipo === 'credito' && v.cliente_id ? 'cuenta' : 'efectivo', pago: 'ahora', metodo: 'efectivo', recibido: '', notas: '' };
+  if (disp.length === 1 && disp[0].cantidad - disp[0].devuelto === 1) disp[0].regresa = 1;
+  const caja = abrirModal(`<h2>↩️ Cambio o devolución · venta #${v.id}</h2>
+    <p class="suave chico" style="margin-top:-6px">${fFecha(v.fecha)}${v.cliente ? ' · ' + esc(v.cliente) : ''}${v.descuento > 0 ? ' · la venta tuvo descuento: cada par vale lo que realmente se pagó' : ''}</p>
+    <div class="cols" style="gap:14px">
+      <div><h3>1. ¿Qué regresa?</h3><div data-regresa></div></div>
+      <div><h3>2. ¿Se lleva algo? <span class="suave chico">(si solo lo devuelve, déjalo vacío)</span></h3><div data-lleva></div><div data-buscar style="margin-top:8px"></div></div>
+    </div>
+    <div data-resumen style="margin-top:14px"></div>`, true);
+  const pintar = () => {
+    $('[data-regresa]', caja).innerHTML = `<table><tbody>${disp.map((i, k) => `<tr><td>${esc(i.descripcion)}${i.talla ? ` <span class="etiqueta">talla ${esc(i.talla)}</span>` : ''}
+        <div class="chico suave">${$m(i.unit)} c/u · puede regresar ${i.cantidad - i.devuelto}</div></td>
+      <td class="num"><input type="number" min="0" max="${i.cantidad - i.devuelto}" value="${i.regresa}" data-rg="${k}" style="width:64px"></td></tr>`).join('')}</tbody></table>`;
+    $('[data-lleva]', caja).innerHTML = lleva.length ? `<table><tbody>${lleva.map((l, k) => `<tr><td>${esc(l.descripcion)} <span class="etiqueta">talla ${esc(l.talla)}</span></td>
+      <td><input type="number" min="1" max="${l.max}" value="${l.cantidad}" data-lc="${k}" style="width:56px"></td>
+      <td><input type="number" min="0" step="0.01" value="${l.precio}" data-lp="${k}" style="width:90px"></td>
+      <td><button class="chico peligro" data-lq="${k}">✕</button></td></tr>`).join('')}</tbody></table>` : '<div class="chico suave">Busca abajo el modelo y toca la talla que se lleva.</div>';
+    const valor = r2(disp.reduce((s, i) => s + i.regresa * i.unit, 0));
+    const nuevos = r2(lleva.reduce((s, l) => s + l.cantidad * l.precio, 0));
+    const dif = r2(nuevos - valor);
+    let detalle = '';
+    if (!valor) detalle = '<p class="suave">Marca cuántos pares regresa.</p>';
+    else if (dif > 0) detalle = `<p style="font-size:18px">Paga la diferencia: <b class="rojo">${$m(dif)}</b></p>
+      <div class="form">
+        ${v.cliente_id ? `<label>¿Cómo?<select data-st="pago"><option value="ahora" ${st.pago === 'ahora' ? 'selected' : ''}>Paga ahora</option><option value="cuenta" ${st.pago === 'cuenta' ? 'selected' : ''}>Se le fía (a su cuenta)</option></select></label>` : ''}
+        ${st.pago === 'ahora' ? `<label>Forma de pago<select data-st="metodo">${opcionesMetodo(st.metodo)}</select></label>
+          ${st.metodo === 'efectivo' ? `<label>Recibe (opcional)<input type="number" min="0" step="0.01" data-st="recibido" value="${st.recibido}"></label>` : ''}` : ''}
+      </div>${st.pago === 'ahora' && st.metodo === 'efectivo' && st.recibido !== '' ? `<p class="${Number(st.recibido) < dif ? 'rojo' : 'verde-t'}" style="font-size:18px">${Number(st.recibido) < dif ? 'Faltan ' + $m(dif - Number(st.recibido)) : 'Cambio: <b>' + $m(Number(st.recibido) - dif) + '</b>'}</p>` : ''}`;
+    else if (dif < 0) detalle = `<p style="font-size:18px">A favor del cliente: <b class="verde-t">${$m(-dif)}</b></p>
+      <div class="form"><label>¿Qué se hace con eso?<select data-st="favor">${Object.entries(METODOS).map(([k, t]) => `<option value="${k}" ${st.favor === k ? 'selected' : ''}>Se le devuelve en ${t.toLowerCase()}</option>`).join('')}
+        ${v.cliente_id ? `<option value="cuenta" ${st.favor === 'cuenta' ? 'selected' : ''}>Se abona a su cuenta${v.saldo_cliente > 0 ? ` (debe ${$m(v.saldo_cliente)})` : ''}</option>` : ''}</select></label></div>
+      ${!USR?.encargado ? `<p class="rojo chico">Devolver dinero solo lo pueden hacer los encargados. Que se lleve algo del mismo valor o pídele ayuda a un encargado.</p>` : ''}`;
+    else detalle = '<p style="font-size:18px" class="verde-t">✔ Cambio parejo: no se cobra ni se devuelve nada.</p>';
+    $('[data-resumen]', caja).innerHTML = `<div class="panel" style="margin:0;background:#faf6f1">
+      <div class="entre"><span>Valor de lo que regresa</span><b>${$m(valor)}</b></div>
+      <div class="entre"><span>Lo que se lleva</span><b>${$m(nuevos)}</b></div><hr style="border:none;border-top:1px solid var(--borde)">
+      ${detalle}
+      <label style="margin-top:8px">Motivo / notas (opcional)<input data-st="notas" value="${esc(st.notas)}" placeholder="No le quedó, defecto de fábrica…"></label>
+      <div class="fila fin" style="margin-top:12px"><button data-x>Cancelar</button><button class="verde" data-ok ${!valor ? 'disabled' : ''}>Registrar ${lleva.length ? 'cambio' : 'devolución'}</button></div></div>`;
+    $$('[data-rg]', caja).forEach((i) => i.onchange = () => { const it = disp[i.dataset.rg]; it.regresa = Math.max(0, Math.min(it.cantidad - it.devuelto, parseInt(i.value, 10) || 0)); pintar(); });
+    $$('[data-lc]', caja).forEach((i) => i.onchange = () => { const l = lleva[i.dataset.lc]; l.cantidad = Math.max(1, Math.min(l.max, parseInt(i.value, 10) || 1)); pintar(); });
+    $$('[data-lp]', caja).forEach((i) => i.onchange = () => { lleva[i.dataset.lp].precio = r2(i.value); pintar(); });
+    $$('[data-lq]', caja).forEach((b) => b.onclick = () => { lleva.splice(b.dataset.lq, 1); pintar(); });
+    $$('[data-st]', caja).forEach((el) => {
+      el.onchange = () => { st[el.dataset.st] = el.value; if (el.dataset.st !== 'notas') pintar(); };
+      if (el.dataset.st === 'recibido') el.oninput = () => { st.recibido = el.value; };
+    });
+    $('[data-x]', caja).onclick = cerrarModal;
+    $('[data-ok]', caja).onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      try {
+        const d = await POST(`/api/ventas/${v.id}/devolucion`, {
+          regresa: disp.filter((i) => i.regresa > 0).map((i) => ({ venta_item_id: i.id, cantidad: i.regresa })),
+          items: lleva.map((l) => ({ variante_id: l.variante_id, cantidad: l.cantidad, precio: l.precio })),
+          favor: st.favor, pago: st.pago, metodo: st.metodo, recibido: st.recibido === '' ? null : st.recibido, notas: st.notas,
+        });
+        aviso(lleva.length ? 'Cambio registrado' : 'Devolución registrada');
+        alTerminar && await alTerminar();
+        mostrarDevolucion(d, true);
+      } catch (ex) { err(ex); b.disabled = false; }
+    };
+  };
+  selectorProductos($('[data-buscar]', caja), (prod, va) => {
+    const ya = lleva.find((l) => l.variante_id === va.id);
+    if (ya) { if (ya.cantidad < ya.max) ya.cantidad++; }
+    else lleva.push({ variante_id: va.id, descripcion: nombreProd(prod), talla: va.talla, cantidad: 1, precio: prod.precio, max: va.existencia });
+    pintar();
+  });
+  pintar();
+}
+
+function textoDevolucion(d) {
+  const L = [`*${NEGOCIO.toUpperCase()}* · ${d.venta_nueva_id ? 'Cambio' : 'Devolución'} #${d.id}`, fFecha(d.fecha)];
+  if (d.cliente) L.push(`Cliente: ${d.cliente}`);
+  if (d.usuario) L.push(`Le atendió: ${d.usuario}`);
+  L.push('', `De la venta #${d.venta_id} (${fFecha(d.venta_fecha, false)})`, '*Regresa:*');
+  d.regresa.forEach((i) => L.push(`• ${i.cantidad} ${i.descripcion}${i.talla ? ' talla ' + i.talla : ''}: ${$m(i.importe)}`));
+  if (d.lleva.length) { L.push('*Se lleva:*'); d.lleva.forEach((i) => L.push(`• ${i.cantidad} ${i.descripcion}${i.talla ? ' talla ' + i.talla : ''}: ${$m(i.importe)}`)); }
+  L.push('');
+  if (d.cobrado > 0) L.push(`*Pagó la diferencia: ${$m(d.cobrado)}*`);
+  else if (d.venta_nueva && d.venta_nueva.tipo === 'credito') L.push(`*Diferencia a su cuenta: ${$m(d.nuevos - d.valor)}*`);
+  if (d.reembolso > 0) L.push(`*Se le devolvió: ${$m(d.reembolso)}* (${METODOS[d.reembolso_metodo].toLowerCase()})`);
+  if (d.a_cuenta > 0) L.push(`*Se abonó a su cuenta: ${$m(d.a_cuenta)}*`);
+  if (!d.cobrado && !d.reembolso && !d.a_cuenta && !(d.venta_nueva && d.venta_nueva.tipo === 'credito')) L.push('*Cambio parejo* ✅');
+  if (d.cliente_id && (d.a_cuenta > 0 || (d.venta_nueva && d.venta_nueva.tipo === 'credito'))) L.push(d.saldo_cliente > 0 ? `Saldo pendiente: ${$m(d.saldo_cliente)}` : d.saldo_cliente < 0 ? `Saldo a su favor: ${$m(-d.saldo_cliente)}` : 'Cuenta liquidada ✅');
+  L.push('', '¡Gracias por su preferencia! 👞');
+  return L.join('\n');
+}
+function mostrarDevolucion(d, recien = false) {
+  const fila = (t, val) => `<tr><td>${t}</td><td style="text-align:right">${val}</td></tr>`;
+  const caja = abrirModal(`${recien ? `<h2 class="verde-t">✔ ${d.venta_nueva_id ? 'Cambio' : 'Devolución'} registrado</h2>` : `<h2>${d.venta_nueva_id ? 'Cambio' : 'Devolución'} #${d.id}</h2>`}
+    ${recien && d.venta_nueva && d.venta_nueva.recibido != null ? `<p style="font-size:22px">Cambio: <b>${$m(r2(d.venta_nueva.recibido - d.cobrado))}</b></p>` : ''}
+    <div class="nota">
+      <div style="text-align:center"><img src="/logo.png" alt="${NEGOCIO}" class="nota-logo"><br><b>${d.venta_nueva_id ? 'CAMBIO' : 'DEVOLUCIÓN'} #${d.id}</b><br>${fFecha(d.fecha)}</div><hr>
+      ${d.cliente ? `Cliente: ${esc(d.cliente)}<br>` : ''}${d.usuario ? `Atendió: ${esc(d.usuario)}<br>` : ''}De la venta #${d.venta_id}<hr>
+      <b>Regresa:</b><table>${d.regresa.map((i) => fila(`${i.cantidad} ${esc(i.descripcion)}${i.talla ? ' talla ' + esc(i.talla) : ''}`, $m(i.importe))).join('')}</table>
+      ${d.lleva.length ? `<b>Se lleva:</b><table>${d.lleva.map((i) => fila(`${i.cantidad} ${esc(i.descripcion)}${i.talla ? ' talla ' + esc(i.talla) : ''}`, $m(i.importe))).join('')}</table>` : ''}<hr>
+      <table>
+        ${d.cobrado > 0 ? fila('<b>Pagó la diferencia</b>', `<b>${$m(d.cobrado)}</b>`) : ''}
+        ${d.venta_nueva && d.venta_nueva.tipo === 'credito' ? fila('<b>Diferencia a su cuenta</b>', `<b>${$m(d.nuevos - d.valor)}</b>`) : ''}
+        ${d.reembolso > 0 ? fila(`<b>Se le devolvió (${METODOS[d.reembolso_metodo].toLowerCase()})</b>`, `<b>${$m(d.reembolso)}</b>`) : ''}
+        ${d.a_cuenta > 0 ? fila('<b>Se abonó a su cuenta</b>', `<b>${$m(d.a_cuenta)}</b>`) : ''}
+        ${!d.cobrado && !d.reembolso && !d.a_cuenta && !(d.venta_nueva && d.venta_nueva.tipo === 'credito') ? fila('<b>Cambio parejo</b>', '✔') : ''}
+      </table>
+      ${d.notas ? `<div class="chico">${esc(d.notas)}</div>` : ''}
+      <hr><div style="text-align:center">¡Gracias por su preferencia!</div></div>
+    <div class="fila fin no-imprimir" style="margin-top:16px">
+      <button data-orig>Venta original #${d.venta_id}</button>
+      ${botonesWhats()}<button data-imprimir>🖨️ Imprimir</button><button class="prim" data-x>Listo</button></div>`);
+  caja.querySelector('[data-x]').onclick = cerrarModal;
+  caja.querySelector('[data-orig]').onclick = () => verVenta(d.venta_id);
+  caja.querySelector('[data-imprimir]').onclick = () => window.print();
+  conectarWhats(caja, d.cliente_tel, () => textoDevolucion(d));
+}
+async function verDevolucion(id) { try { mostrarDevolucion(await GET('/api/devoluciones/' + id)); } catch (e) { err(e); } }
+
+// =====================================================================
+// PRÉSTAMOS A OTRAS TIENDAS
+// =====================================================================
+function formPrestamo(clienteInicial = null) {
+  const st = { cliente: clienteInicial, items: [], notas: '' };
+  const caja = abrirModal(`<h2>🤝 Prestar pares</h2>
+    <p class="suave chico" style="margin-top:-6px">Los pares salen del inventario disponible hasta que los regresen o los paguen. Pon el precio al que se los dejas si se quedan con ellos.</p>
+    <div data-cli></div>
+    <div class="cols" style="gap:14px;margin-top:10px">
+      <div><h3>Buscar modelo</h3><div data-buscar></div></div>
+      <div><h3>Pares que se lleva</h3><div data-items></div></div>
+    </div>
+    <label style="margin-top:10px">Notas (opcional)<input data-notas placeholder="Para qué cliente, cuándo los regresa…"></label>
+    <div class="fila fin" style="margin-top:12px"><button data-x>Cancelar</button><button class="prim" data-ok>Registrar préstamo</button></div>`, true);
+  const pintarCli = () => {
+    const z = $('[data-cli]', caja);
+    if (st.cliente) {
+      z.innerHTML = `<div class="entre panel" style="margin:0;padding:10px 12px"><div>¿A quién? <b>${esc(st.cliente.nombre)}</b></div><button class="chico" data-cambiar>Cambiar</button></div>`;
+      $('[data-cambiar]', z).onclick = () => { st.cliente = null; pintarCli(); };
+    } else {
+      z.innerHTML = '<p class="chico suave" style="margin:0 0 4px">¿A quién se le prestan? (la tienda o persona; si es nueva, dala de alta con “+ Nuevo”)</p><div data-bc></div>';
+      buscadorClientes($('[data-bc]', z), (c) => {
+        st.cliente = c;
+        const z2 = $('[data-cli]', caja);
+        if (!z2) { formPrestamo(c); return; }   // el alta rápida cerró esta ventana: se vuelve a abrir con el cliente
+        pintarCli();
+      });
+    }
+  };
+  const pintarItems = () => {
+    const tot = st.items.reduce((s, i) => s + i.cantidad * i.precio, 0);
+    $('[data-items]', caja).innerHTML = st.items.length ? `<table><thead><tr><th>Par</th><th>Cant.</th><th>Precio acordado</th><th></th></tr></thead><tbody>${st.items.map((i, k) => `<tr>
+      <td>${esc(i.descripcion)} <span class="etiqueta">talla ${esc(i.talla)}</span><div class="chico suave">precio de venta ${$m(i.lista)}</div></td>
+      <td><input type="number" min="1" max="${i.max}" value="${i.cantidad}" data-c="${k}" style="width:56px"></td>
+      <td><input type="number" min="0" step="0.01" value="${i.precio}" data-p="${k}" style="width:90px"></td>
+      <td><button class="chico peligro" data-q="${k}">✕</button></td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>${st.items.reduce((s, i) => s + i.cantidad, 0)} pares</td><td></td><td>${$m(tot)}</td><td></td></tr></tfoot></table>` : '<div class="chico suave">Toca la talla del modelo que se lleva.</div>';
+    $$('[data-c]', caja).forEach((i) => i.onchange = () => { const it = st.items[i.dataset.c]; it.cantidad = Math.max(1, Math.min(it.max, parseInt(i.value, 10) || 1)); pintarItems(); });
+    $$('[data-p]', caja).forEach((i) => i.onchange = () => { st.items[i.dataset.p].precio = r2(i.value); pintarItems(); });
+    $$('[data-q]', caja).forEach((b) => b.onclick = () => { st.items.splice(b.dataset.q, 1); pintarItems(); });
+  };
+  selectorProductos($('[data-buscar]', caja), (prod, va) => {
+    const ya = st.items.find((i) => i.variante_id === va.id);
+    if (ya) { if (ya.cantidad < ya.max) ya.cantidad++; }
+    else st.items.push({ variante_id: va.id, descripcion: nombreProd(prod), talla: va.talla, cantidad: 1, precio: prod.costo > 0 ? prod.costo : prod.precio, lista: prod.precio, max: va.existencia });
+    pintarItems();
+  });
+  $('[data-x]', caja).onclick = cerrarModal;
+  $('[data-ok]', caja).onclick = async (e) => {
+    if (!st.cliente) return aviso('Elige a quién se le prestan', true);
+    if (!st.items.length) return aviso('Agrega al menos un par', true);
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const p = await POST('/api/prestamos', { cliente_id: st.cliente.id, notas: $('[data-notas]', caja).value,
+        items: st.items.map((i) => ({ variante_id: i.variante_id, cantidad: i.cantidad, precio: i.precio })) });
+      cerrarModal(); aviso('Préstamo registrado');
+      location.hash = '#/prestamo/' + p.id;
+    } catch (ex) { err(ex); b.disabled = false; }
+  };
+  pintarCli(); pintarItems();
+}
+
+function textoPrestamo(p) {
+  const L = [`*${NEGOCIO.toUpperCase()}* · Préstamo #${p.id}`, fFecha(p.fecha), `Para: ${p.cliente}`, ''];
+  p.items.forEach((i) => L.push(`• ${i.cantidad} ${i.descripcion} talla ${i.talla} · ${$m(i.precio)} c/u${i.regresados || i.pagados ? ` (regresó ${i.regresados}, pagó ${i.pagados})` : ''}`));
+  L.push('');
+  L.push(p.estado === 'abierto' ? `*Pendientes: ${p.pendientes} ${p.pendientes === 1 ? 'par' : 'pares'} · ${$m(p.valor_pendiente)}*` : '*Préstamo cerrado* ✅');
+  L.push('', '¡Gracias! 👞');
+  return L.join('\n');
+}
+
+rutas.prestamos = async () => {
+  let estado = 'abierto';
+  app.innerHTML = `
+    <div class="entre"><h1>Préstamos a otras tiendas</h1><button class="prim solo-enc" id="nuevo">+ Prestar pares</button></div>
+    <div class="panel">
+      <div class="seg"><button data-e="abierto" class="on">Pendientes</button><button data-e="cerrado">Cerrados</button><button data-e="">Todos</button></div>
+      <div id="lista" style="margin-top:12px"></div>
+    </div>`;
+  const cargar = async () => {
+    const lista = await GET('/api/prestamos?estado=' + estado);
+    const pares = lista.reduce((s, p) => s + p.pendientes, 0), valor = lista.reduce((s, p) => s + p.valor_pendiente, 0);
+    $('#lista').innerHTML = lista.length ? `<table><thead><tr><th>#</th><th>A quién</th><th>Pares</th><th>Estado</th><th class="num">Pendientes</th><th class="num">Valor pendiente</th></tr></thead><tbody>
+      ${lista.map((p) => `<tr class="clic" data-p="${p.id}"><td>${p.id}</td><td><b>${esc(p.cliente)}</b><div class="chico suave">${fFecha(p.fecha, false)}</div></td>
+        <td class="chico">${esc(p.articulos || '')}</td>
+        <td>${p.estado === 'abierto' ? `<span class="etiqueta ${p.dias >= 14 ? 'roja' : p.dias >= 7 ? 'amarilla' : ''}">hace ${p.dias} ${p.dias === 1 ? 'día' : 'días'}</span>` : '<span class="etiqueta verde">Cerrado</span>'}</td>
+        <td class="num"><b>${p.pendientes}</b> de ${p.pares}</td><td class="num">${$m(p.valor_pendiente)}</td></tr>`).join('')}
+      </tbody>${estado === 'abierto' ? `<tfoot><tr><td colspan="4">${lista.length} préstamos pendientes</td><td class="num">${pares}</td><td class="num">${$m(valor)}</td></tr></tfoot>` : ''}</table>`
+      : `<div class="vacio">${estado === 'abierto' ? 'No hay pares prestados.' : 'No hay préstamos.'}</div>`;
+    $$('tr[data-p]').forEach((tr) => tr.onclick = () => location.hash = '#/prestamo/' + tr.dataset.p);
+  };
+  $$('[data-e]').forEach((b) => b.onclick = () => { estado = b.dataset.e; $$('[data-e]').forEach((x) => x.classList.toggle('on', x === b)); cargar(); });
+  $('#nuevo').onclick = () => formPrestamo();
+  await cargar();
+};
+
+rutas.prestamo = async (id) => {
+  const p = await GET('/api/prestamos/' + id);
+  const abierto = p.estado === 'abierto';
+  app.innerHTML = `
+    <a href="#/prestamos" class="chico">← Préstamos</a>
+    <div class="entre"><div><h1 style="margin-bottom:4px">Préstamo #${p.id} ${abierto ? '<span class="etiqueta amarilla">Pendiente</span>' : '<span class="etiqueta verde">Cerrado</span>'}</h1>
+      <div class="suave">🤝 <a href="#/cliente/${p.cliente_id}">${esc(p.cliente)}</a>${p.cliente_tel ? ' · 📞 ' + esc(p.cliente_tel) : ''} · ${fFecha(p.fecha)}${quien(p.usuario)}
+        ${p.notas ? `<br><span class="chico">📝 ${esc(p.notas)}</span>` : ''}</div></div>
+      ${abierto ? `<div style="text-align:right"><div class="suave chico">Pendientes</div><div class="total-grande">${p.pendientes} ${p.pendientes === 1 ? 'par' : 'pares'}</div><div class="suave">${$m(p.valor_pendiente)}</div></div>` : ''}</div>
+    <div class="fila" style="margin:14px 0">
+      ${abierto ? '<button class="prim solo-enc" id="resolver">✅ Regresó o pagó…</button>' : ''}
+      ${botonesWhats()}
+    </div>
+    <div class="cols">
+      <div class="panel"><h2>Pares</h2><table><thead><tr><th>Par</th><th class="num">Prestados</th><th class="num">Regresó</th><th class="num">Pagó</th><th class="num">Pendientes</th><th class="num">Precio</th></tr></thead><tbody>
+        ${p.items.map((i) => `<tr><td>${esc(i.descripcion)} <span class="etiqueta">talla ${esc(i.talla)}</span></td><td class="num">${i.cantidad}</td><td class="num">${i.regresados || ''}</td><td class="num">${i.pagados || ''}</td>
+          <td class="num"><b class="${i.pendientes ? 'rojo' : ''}">${i.pendientes}</b></td><td class="num">${$m(i.precio)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="panel"><h2>Historial</h2><table><tbody>
+        ${p.movs.map((m) => `<tr><td>${fFecha(m.fecha)}</td><td>${esc(m.detalle)}${quien(m.usuario)}</td><td>${m.venta_id ? `<button class="chico" data-venta="${m.venta_id}">Nota #${m.venta_id}</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>
+    </div>`;
+  const recargar = () => rutas.prestamo(id);
+  conectarWhats(app, p.cliente_tel, () => textoPrestamo(p));
+  $$('[data-venta]').forEach((b) => b.onclick = () => verVenta(b.dataset.venta, recargar));
+  $('#resolver')?.addEventListener('click', () => {
+    const pend = p.items.filter((i) => i.pendientes > 0);
+    const caja = abrirModal(`<h2>✅ Préstamo #${p.id}: ¿qué pasó con los pares?</h2>
+      <p class="suave chico" style="margin-top:-6px">Por cada par pendiente, marca cuántos regresaron y cuántos se quedan (se pagan). Lo que no marques sigue pendiente.</p>
+      <table><thead><tr><th>Par</th><th class="num">Pendientes</th><th class="num">Regresó</th><th class="num">Lo paga</th></tr></thead><tbody>
+        ${pend.map((i) => `<tr><td>${esc(i.descripcion)} <span class="etiqueta">talla ${esc(i.talla)}</span><div class="chico suave">${$m(i.precio)} c/u</div></td><td class="num">${i.pendientes}</td>
+          <td class="num"><input type="number" min="0" max="${i.pendientes}" value="0" data-rg="${i.id}" style="width:64px"></td>
+          <td class="num"><input type="number" min="0" max="${i.pendientes}" value="0" data-pg="${i.id}" style="width:64px"></td></tr>`).join('')}
+      </tbody></table>
+      <div class="fila chico" style="margin-top:8px"><button data-todo-rg>Todos regresaron</button><button data-todo-pg>Todos se pagan</button></div>
+      <div data-pago style="margin-top:10px"></div>
+      <div class="fila fin" style="margin-top:12px"><button data-x>Cancelar</button><button class="verde" data-ok>Guardar</button></div>`, true);
+    const val = (sel, idI) => parseInt($(`[${sel}="${idI}"]`, caja).value, 10) || 0;
+    const st = { forma: 'ahora', metodo: 'efectivo' };
+    const pintarPago = () => {
+      const total = r2(pend.reduce((s, i) => s + val('data-pg', i.id) * i.precio, 0));
+      $('[data-pago]', caja).innerHTML = total > 0 ? `<div class="panel" style="margin:0;background:#faf6f1"><p style="font-size:18px;margin:0 0 8px">Lo que paga: <b>${$m(total)}</b></p>
+        <div class="form"><label>¿Cómo?<select data-st="forma"><option value="ahora" ${st.forma === 'ahora' ? 'selected' : ''}>Paga ahora</option><option value="cuenta" ${st.forma === 'cuenta' ? 'selected' : ''}>A su cuenta (fiado)</option></select></label>
+        ${st.forma === 'ahora' ? `<label>Forma de pago<select data-st="metodo">${opcionesMetodo(st.metodo)}</select></label>` : ''}</div></div>` : '';
+      $$('[data-st]', caja).forEach((el) => el.onchange = () => { st[el.dataset.st] = el.value; pintarPago(); });
+    };
+    const limitar = (i) => {
+      const rg = $(`[data-rg="${i.id}"]`, caja), pg = $(`[data-pg="${i.id}"]`, caja);
+      [rg, pg].forEach((x) => { x.value = Math.max(0, Math.min(i.pendientes, parseInt(x.value, 10) || 0)); });
+      if (Number(rg.value) + Number(pg.value) > i.pendientes) pg.value = i.pendientes - Number(rg.value);
+    };
+    pend.forEach((i) => ['data-rg', 'data-pg'].forEach((a) => { $(`[${a}="${i.id}"]`, caja).onchange = () => { limitar(i); pintarPago(); }; }));
+    $('[data-todo-rg]', caja).onclick = () => { pend.forEach((i) => { $(`[data-rg="${i.id}"]`, caja).value = i.pendientes; $(`[data-pg="${i.id}"]`, caja).value = 0; }); pintarPago(); };
+    $('[data-todo-pg]', caja).onclick = () => { pend.forEach((i) => { $(`[data-pg="${i.id}"]`, caja).value = i.pendientes; $(`[data-rg="${i.id}"]`, caja).value = 0; }); pintarPago(); };
+    $('[data-x]', caja).onclick = cerrarModal;
+    $('[data-ok]', caja).onclick = async (e) => {
+      const lineas = pend.map((i) => ({ item_id: i.id, regresa: val('data-rg', i.id), paga: val('data-pg', i.id) })).filter((l) => l.regresa || l.paga);
+      if (!lineas.length) return aviso('No marcaste ningún par', true);
+      const b = e.currentTarget; b.disabled = true;
+      try {
+        const r = await POST(`/api/prestamos/${p.id}/resolver`, { lineas, forma: st.forma, metodo: st.metodo });
+        cerrarModal(); aviso(r.prestamo.estado === 'cerrado' ? 'Préstamo cerrado ✔' : 'Guardado');
+        await recargar();
+        if (r.venta) mostrarVenta(r.venta, { recienHecha: true });
+      } catch (ex) { err(ex); b.disabled = false; }
+    };
+    pintarPago();
+  });
+};
+
+// =====================================================================
 // INVENTARIO
 // =====================================================================
 rutas.inventario = async () => {
@@ -1204,7 +1534,7 @@ function formProducto(p, alGuardar) {
 
 rutas.producto = async (id) => {
   const p = await GET('/api/productos/' + id);
-  const TIPOS = { inicial: 'Inicial', entrada: 'Entrada', ajuste: 'Ajuste', venta: 'Venta', cancelacion: 'Cancelación', apartado: 'Apartado', 'apartado-cancelado': 'Regresa de apartado' };
+  const TIPOS = { inicial: 'Inicial', entrada: 'Entrada', ajuste: 'Ajuste', venta: 'Venta', cancelacion: 'Cancelación', apartado: 'Apartado', 'apartado-cancelado': 'Regresa de apartado', devolucion: 'Cambio / devolución', prestamo: 'Préstamo', 'prestamo-regreso': 'Regresó de préstamo' };
   app.innerHTML = `
     <a href="#/inventario" class="chico">← Inventario</a>
     <div class="entre"><div><h1 style="margin-bottom:4px">${esc(nombreProd(p))}</h1>
@@ -1301,8 +1631,8 @@ rutas.ventas = async () => {
     const tot = activas.reduce((s, v) => s + v.total, 0);
     $('#lista').innerHTML = lista.length ? `<table><thead><tr><th>#</th><th>Fecha</th><th>Tipo</th><th>Cliente</th><th>Artículos</th><th>Atendió</th><th class="num">Total</th></tr></thead><tbody>
       ${lista.map((v) => `<tr class="clic ${v.cancelada ? 'cancelado' : ''}" data-v="${v.id}"><td>${v.id}</td><td>${fFecha(v.fecha)}</td>
-        <td>${v.apartado_id ? `<span class="etiqueta verde">🏷️ Apartado #${v.apartado_id}</span>` : v.tipo === 'contado' ? `<span class="etiqueta verde">Contado · ${METODOS[v.metodo]}</span>` : v.tipo === 'credito' ? '<span class="etiqueta amarilla">Fiado</span>' : '<span class="etiqueta">Cuaderno</span>'}</td>
-        <td>${esc(v.cliente || '')}</td><td class="chico">${esc(v.articulos || '')}</td><td class="chico suave">${esc(v.usuario || '')}</td><td class="num">${$m(v.total)}</td></tr>`).join('')}
+        <td>${v.prestamo_id ? `<span class="etiqueta">🤝 Préstamo #${v.prestamo_id}</span>` : v.credito_devolucion > 0 ? '<span class="etiqueta">↩️ Cambio</span>' : ''}${v.apartado_id ? `<span class="etiqueta verde">🏷️ Apartado #${v.apartado_id}</span>` : v.prestamo_id || v.credito_devolucion > 0 ? '' : v.tipo === 'contado' ? `<span class="etiqueta verde">Contado · ${METODOS[v.metodo]}</span>` : v.tipo === 'credito' ? '<span class="etiqueta amarilla">Fiado</span>' : '<span class="etiqueta">Cuaderno</span>'}</td>
+        <td>${esc(v.cliente || '')}</td><td class="chico">${esc(v.articulos || '')}${v.cambios ? ` <span class="etiqueta amarilla">↩️ ${v.cambios === 1 ? 'tuvo un cambio' : `tuvo ${v.cambios} cambios`}</span>` : ''}</td><td class="chico suave">${esc(v.usuario || '')}</td><td class="num">${$m(v.total)}</td></tr>`).join('')}
       </tbody><tfoot><tr><td colspan="6">${activas.length} ventas</td><td class="num">${$m(tot)}</td></tr></tfoot></table>` : '<div class="vacio">No hay ventas en esas fechas.</div>';
     $$('tr[data-v]').forEach((tr) => tr.onclick = () => verVenta(tr.dataset.v, cargar));
   };
@@ -1326,7 +1656,7 @@ rutas.corte = async (fechaParam) => {
     <p class="suave" style="margin-top:-10px">${DIAS[new Date(fecha + 'T12:00').getDay()]} ${fFecha(fecha, false)}
       ${K.abierta ? ` · abrió ${esc(K.abrio || '—')} a las ${K.abierta.slice(11, 16)}` : ' · <b class="rojo">la caja no se abrió</b>'}${K.cerrada ? ` · cerró${K.cerro ? ` ${esc(K.cerro)}` : ''} a las ${K.cerrada.slice(11, 16)}` : ''}</p>
     <div class="tarjetas" ${ciego ? 'style="display:none"' : ''}>
-      <div class="tarjeta"><div class="etq">Ventas del día</div><div class="num">${$m(R.venta_total)}</div><div class="chico suave">${R.piezas} pares/artículos · contado ${$m(R.venta_contado)} · fiado ${$m(R.venta_credito)}</div></div>
+      <div class="tarjeta"><div class="etq">Ventas del día</div><div class="num">${$m(R.venta_total)}</div><div class="chico suave">${R.piezas} pares/artículos · contado ${$m(R.venta_contado)} · fiado ${$m(R.venta_credito)}${R.devuelto ? ` · <span class="rojo">regresaron ${$m(R.devuelto)}</span>` : ''}</div></div>
       <div class="tarjeta"><div class="etq">Dinero que entró</div><div class="num verde-t">${$m(R.ingreso_total)}</div></div>
       <div class="tarjeta"><div class="etq">Gastos / salidas</div><div class="num rojo">${$m(R.gastos)}</div></div>
     </div>
@@ -1341,19 +1671,22 @@ rutas.corte = async (fechaParam) => {
     </div>
     <div class="panel" ${ciego ? 'style="display:none"' : ''}><h2>Entradas de dinero</h2>
       <table><thead><tr><th></th>${Object.values(METODOS).map((m) => `<th class="num">${m}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
-        ${fila('Ventas de contado', R.entradas.contado)}${fila('Enganches de fiados', R.entradas.enganches)}${fila('Abonos de clientes', R.entradas.abonos)}${fila('Apartados (anticipos y abonos)', R.entradas.apartados)}
+        ${fila('Ventas de contado', R.entradas.contado)}${fila('Enganches de fiados', R.entradas.enganches)}${fila('Abonos de clientes', R.entradas.abonos)}${fila('Apartados (anticipos y abonos)', R.entradas.apartados)}${fila('Dinero devuelto a clientes', R.entradas.devoluciones)}
       </tbody><tfoot>${fila('Total', R.total_por_metodo)}</tfoot></table>
     </div>
     <div class="cols">
       <div class="panel"><h2>Ventas (${c.ventas.length})</h2>
         ${c.ventas.length ? `<table><tbody>${c.ventas.map((v) => `<tr class="clic ${v.cancelada ? 'cancelado' : ''}" data-v="${v.id}">
-          <td>${v.fecha.slice(11, 16)}</td><td>${v.apartado_id ? `🏷️ Entrega apartado #${v.apartado_id} · ${esc(v.cliente)}` : v.tipo === 'credito' ? '📒 ' + esc(v.cliente) : '💵'} <span class="chico">${v.items.map((i) => esc(i.descripcion) + (i.talla ? ' talla ' + esc(i.talla) : '')).join(', ')}</span>${quien(v.usuario)}</td>
+          <td>${v.fecha.slice(11, 16)}</td><td>${v.prestamo_id ? `🤝 Préstamo #${v.prestamo_id} · ${esc(v.cliente)}` : v.credito_devolucion > 0 ? `↩️ Cambio${v.cliente ? ' · ' + esc(v.cliente) : ''}` : v.apartado_id ? `🏷️ Entrega apartado #${v.apartado_id} · ${esc(v.cliente)}` : v.tipo === 'credito' ? '📒 ' + esc(v.cliente) : '💵'} <span class="chico">${v.items.map((i) => esc(i.descripcion) + (i.talla ? ' talla ' + esc(i.talla) : '')).join(', ')}</span>${quien(v.usuario)}</td>
           <td class="num">${$m(v.total)}</td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Sin ventas.</div>'}
       </div>
       <div>
         <div class="panel"><h2>Abonos (${c.abonos.length})</h2>
           ${c.abonos.length ? `<table><tbody>${c.abonos.map((a) => `<tr class="${a.cancelado ? 'cancelado' : ''}"><td>${a.fecha.slice(11, 16)}</td><td>${esc(a.cliente)} <span class="chico suave">${METODOS[a.metodo]}</span>${quien(a.usuario)}</td><td class="num">${$m(a.monto)}</td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Sin abonos.</div>'}
         </div>
+        ${c.devoluciones.length ? `<div class="panel"><h2>Cambios y devoluciones (${c.devoluciones.length})</h2><table><tbody>${c.devoluciones.map((d) => `<tr class="clic" data-dev="${d.id}"><td>${d.fecha.slice(11, 16)}</td>
+          <td>↩️ #${d.id} ${esc(d.cliente || '')} <span class="chico">regresó ${esc(d.regresa || '')}</span>${quien(d.usuario)}</td>
+          <td class="num">${d.reembolso > 0 ? `<span class="rojo">−${$m(d.reembolso)}</span> <span class="chico suave">${METODOS[d.reembolso_metodo]}</span>` : d.cobrado > 0 ? `+${$m(d.cobrado)}` : d.a_cuenta > 0 ? '<span class="chico">a su cuenta</span>' : '<span class="chico suave">parejo</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
         ${c.apartados.length ? `<div class="panel"><h2>Apartados (${c.apartados.length})</h2><table><tbody>${c.apartados.map((p) => `<tr class="clic ${p.cancelado ? 'cancelado' : ''}" data-ap="${p.apartado_id}"><td>${p.fecha.slice(11, 16)}</td>
           <td>#${p.apartado_id} ${esc(p.cliente)} <span class="chico suave">${p.tipo === 'devolucion' ? 'Devolución' : esc(p.notas || 'Abono')} · ${METODOS[p.metodo]}</span>${quien(p.usuario)}</td>
           <td class="num ${p.tipo === 'devolucion' ? 'rojo' : ''}">${p.tipo === 'devolucion' ? '−' : ''}${$m(p.monto)}</td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -1368,6 +1701,7 @@ rutas.corte = async (fechaParam) => {
   $('#imprimir').onclick = imprimirPagina;
   $$('tr[data-v]').forEach((tr) => tr.onclick = () => verVenta(tr.dataset.v, recargar));
   $$('tr[data-ap]').forEach((tr) => tr.onclick = () => location.hash = '#/apartado/' + tr.dataset.ap);
+  $$('tr[data-dev]').forEach((tr) => tr.onclick = () => verDevolucion(tr.dataset.dev));
   const capturarCaja = (campo, titulo, ayuda, valor) => {
     const caja = abrirModal(`<h2>${titulo}</h2><form class="form">
       <p class="suave" style="grid-column:1/-1;margin:0">${ayuda}</p>
@@ -1426,7 +1760,8 @@ rutas.reportes = async () => {
     $('#rep').innerHTML = `
       <p class="suave">Del ${fFecha(d.desde, false)} al ${fFecha(d.hasta, false)}</p>
       <div class="tarjetas">
-        <div class="tarjeta"><div class="etq">Ventas totales</div><div class="num">${$m(T.contado + T.credito)}</div><div class="chico suave">${T.num_ventas} ventas · ${T.piezas} pares/artículos</div></div>
+        <div class="tarjeta"><div class="etq">Ventas totales</div><div class="num">${$m(T.contado + T.credito - T.devoluciones)}</div><div class="chico suave">${T.num_ventas} ventas · ${T.piezas - T.piezas_devueltas} pares/artículos${T.devoluciones ? ' · ya sin devoluciones' : ''}</div></div>
+        ${T.devoluciones ? `<div class="tarjeta"><div class="etq">Devoluciones / cambios</div><div class="num rojo">−${$m(T.devoluciones)}</div><div class="chico suave">${T.piezas_devueltas} pares regresaron</div></div>` : ''}
         <div class="tarjeta"><div class="etq">De contado</div><div class="num">${$m(T.contado)}</div></div>
         <div class="tarjeta"><div class="etq">Fiado</div><div class="num">${$m(T.credito)}</div></div>
         <div class="tarjeta"><div class="etq">Abonos cobrados</div><div class="num verde-t">${$m(T.abonos)}</div></div>
@@ -1505,7 +1840,7 @@ rutas.respaldos = async () => {
       ${pn.configurado ? '<button id="probar-panico">Enviar una prueba</button>' : ''}</div>
     <div class="panel" style="border-color:var(--rojo)">
       <div class="entre"><div><b class="rojo">⚠️ Poner el sistema en cero</b>
-        <div class="chico suave">Borra ventas, fiados, abonos, apartados, gastos y cortes de caja. Conserva los modelos, tallas y precios, pero deja todas las existencias en 0. Úsalo solo para arrancar de verdad después de las pruebas.</div></div>
+        <div class="chico suave">Borra ventas, fiados, abonos, apartados, préstamos, cambios, gastos y cortes de caja. Conserva los modelos, tallas y precios, pero deja todas las existencias en 0. Úsalo solo para arrancar de verdad después de las pruebas.</div></div>
         <button class="peligro" id="cero">Poner en cero…</button></div>
     </div>`;
   $('#cero').onclick = ponerEnCero;
@@ -1536,7 +1871,7 @@ async function ponerEnCero() {
     <ul>
       ${fila(`${c.ventas} ventas (contado y fiado)`)}
       ${fila(`${c.abonos} abonos`)}
-      ${fila(`${c.apartados} apartados`)}
+      ${fila(`${c.apartados} apartados, ${c.prestamos} préstamos y ${c.devoluciones} cambios`)}
       ${fila(`${c.gastos} gastos`)}
       ${fila(`${c.cajas} días de caja y cortes`)}
       ${fila('El historial de entradas y ajustes de inventario')}
@@ -1733,6 +2068,19 @@ async function pantallaEntrar() {
   };
   elegir();
 }
+
+// ---------- bloqueo automático ----------
+// Si nadie usa la laptop en 15 minutos, se cierra la sesión y se pide el NIP.
+// Lo que esté en el carrito de venta no se pierde.
+const BLOQUEO_MIN = 15;
+let ultimoUso = Date.now();
+['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach((ev) =>
+  window.addEventListener(ev, () => { ultimoUso = Date.now(); }, { passive: true, capture: true }));
+setInterval(async () => {
+  if (!USR || Date.now() - ultimoUso < BLOQUEO_MIN * 60000) return;
+  try { await POST('/api/sesion/salir'); } catch {}
+  USR = null; pantallaEntrar();
+}, 30000);
 
 // ---------- arranque ----------
 (async () => {

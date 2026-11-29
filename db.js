@@ -229,6 +229,75 @@ const migraciones = [
   CREATE TRIGGER tr_appagos_canc AFTER UPDATE OF cancelado ON apartado_pagos WHEN NEW.cancelado = 1 AND OLD.cancelado = 0
     BEGIN UPDATE apartado_pagos SET cancelado_por = usuario_actual() WHERE id = NEW.id; END;
   `,
+  // v7: cambios y devoluciones; préstamos de pares a otras tiendas
+  `
+  CREATE TABLE devoluciones (
+    id INTEGER PRIMARY KEY,
+    fecha TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    venta_id INTEGER NOT NULL REFERENCES ventas(id),     -- venta original
+    cliente_id INTEGER REFERENCES clientes(id),
+    valor REAL NOT NULL DEFAULT 0,          -- lo que valen los pares que regresan (con el descuento de la venta)
+    nuevos REAL NOT NULL DEFAULT 0,         -- lo que vale lo que se lleva
+    venta_nueva_id INTEGER REFERENCES ventas(id),
+    reembolso REAL NOT NULL DEFAULT 0,      -- dinero devuelto al cliente
+    reembolso_metodo TEXT,                  -- efectivo | tarjeta | transferencia
+    a_cuenta REAL NOT NULL DEFAULT 0,       -- lo que se le abonó a su cuenta de fiado
+    cobrado REAL NOT NULL DEFAULT 0,        -- diferencia que pagó en ese momento
+    notas TEXT NOT NULL DEFAULT '',
+    usuario TEXT
+  );
+  CREATE TABLE devolucion_items (
+    id INTEGER PRIMARY KEY,
+    devolucion_id INTEGER NOT NULL REFERENCES devoluciones(id),
+    venta_item_id INTEGER NOT NULL REFERENCES venta_items(id),
+    variante_id INTEGER REFERENCES variantes(id),
+    descripcion TEXT NOT NULL,
+    talla TEXT NOT NULL DEFAULT '',
+    cantidad INTEGER NOT NULL,
+    importe REAL NOT NULL
+  );
+  CREATE INDEX ix_devol_venta ON devoluciones(venta_id);
+  CREATE INDEX ix_devol_fecha ON devoluciones(fecha);
+  CREATE INDEX ix_devitems_dev ON devolucion_items(devolucion_id);
+  CREATE INDEX ix_devitems_vi ON devolucion_items(venta_item_id);
+  -- Parte de una venta pagada con el valor de lo que el cliente regresó (no es dinero nuevo)
+  ALTER TABLE ventas ADD COLUMN credito_devolucion REAL NOT NULL DEFAULT 0;
+  ALTER TABLE ventas ADD COLUMN prestamo_id INTEGER;
+  CREATE TRIGGER tr_devol_usr AFTER INSERT ON devoluciones BEGIN UPDATE devoluciones SET usuario = usuario_actual() WHERE id = NEW.id; END;
+
+  CREATE TABLE prestamos (
+    id INTEGER PRIMARY KEY,
+    fecha TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    cliente_id INTEGER NOT NULL REFERENCES clientes(id),   -- la tienda o persona a quien se prestó
+    estado TEXT NOT NULL DEFAULT 'abierto',                -- abierto | cerrado
+    notas TEXT NOT NULL DEFAULT '',
+    usuario TEXT,
+    cerrado TEXT
+  );
+  CREATE TABLE prestamo_items (
+    id INTEGER PRIMARY KEY,
+    prestamo_id INTEGER NOT NULL REFERENCES prestamos(id),
+    variante_id INTEGER NOT NULL REFERENCES variantes(id),
+    descripcion TEXT NOT NULL,
+    talla TEXT NOT NULL DEFAULT '',
+    cantidad INTEGER NOT NULL,
+    precio REAL NOT NULL,             -- precio acordado si se queda con ellos
+    regresados INTEGER NOT NULL DEFAULT 0,
+    pagados INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE prestamo_movs (
+    id INTEGER PRIMARY KEY,
+    prestamo_id INTEGER NOT NULL REFERENCES prestamos(id),
+    fecha TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    detalle TEXT NOT NULL,
+    venta_id INTEGER REFERENCES ventas(id),
+    usuario TEXT
+  );
+  CREATE INDEX ix_prest_cliente ON prestamos(cliente_id);
+  CREATE INDEX ix_prestitems ON prestamo_items(prestamo_id);
+  CREATE TRIGGER tr_prest_usr AFTER INSERT ON prestamos BEGIN UPDATE prestamos SET usuario = usuario_actual() WHERE id = NEW.id; END;
+  CREATE TRIGGER tr_prestmov_usr AFTER INSERT ON prestamo_movs BEGIN UPDATE prestamo_movs SET usuario = usuario_actual() WHERE id = NEW.id; END;
+  `,
 ];
 
 function migrar() {

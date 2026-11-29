@@ -103,6 +103,7 @@ const APOYO_PUEDE = [
   ['POST', /^\/api\/corte\/caja$/],
   ['POST', /^\/api\/variantes\/\d+\/movimiento$/],   // solo entradas (se revisa abajo)
   ['POST', /^\/api\/sesion\/nip$/],
+  ['POST', /^\/api\/ventas\/\d+\/devolucion$/],   // devolver dinero se revisa adentro
   ['POST', /^\/api\/apartados$/],
   ['POST', /^\/api\/apartados\/\d+\/pagos$/],
   ['POST', /^\/api\/apartados\/\d+\/entregar$/],
@@ -266,7 +267,12 @@ app.get('/api/inicio', h(() => {
       COALESCE(SUM(CASE WHEN vence BETWEEN date('now','localtime') AND date('now','localtime','+3 day') THEN 1 ELSE 0 END),0) AS por_vencer
     FROM apartados WHERE estado='activo'
   `).get();
-  return { hoy: { ...hoy, abonos: abonosHoy }, cartera, apartados, agotados: bajos, piezas, caja, sinCerrar, drive: { conectado: driveConectado, diasSin: diasSinDrive } };
+  const prestamos = db.prepare(`
+    SELECT COUNT(DISTINCT p.id) AS abiertos, COALESCE(SUM(i.cantidad - i.regresados - i.pagados),0) AS pares,
+      COALESCE(MAX(CAST(julianday(date('now','localtime')) - julianday(date(p.fecha)) AS INTEGER)),0) AS dias
+    FROM prestamos p JOIN prestamo_items i ON i.prestamo_id=p.id WHERE p.estado='abierto'
+  `).get();
+  return { hoy: { ...hoy, abonos: abonosHoy }, cartera, apartados, prestamos, agotados: bajos, piezas, caja, sinCerrar, drive: { conectado: driveConectado, diasSin: diasSinDrive } };
 }));
 
 // =====================================================================
@@ -404,6 +410,7 @@ app.delete('/api/variantes/:id', h((req) => {
   const v = db.prepare('SELECT * FROM variantes WHERE id=?').get(req.params.id);
   if (!v) falla('Talla no encontrada');
   if (db.prepare('SELECT 1 FROM venta_items WHERE variante_id=?').get(v.id)) falla('Esa talla ya tiene ventas; deja su existencia en 0 en lugar de borrarla');
+  if (db.prepare('SELECT 1 FROM prestamo_items WHERE variante_id=?').get(v.id)) falla('Esa talla tiene préstamos; deja su existencia en 0 en lugar de borrarla');
   if (db.prepare('SELECT 1 FROM apartado_items WHERE variante_id=?').get(v.id)) falla('Esa talla está en un apartado; deja su existencia en 0 en lugar de borrarla');
   db.transaction(() => {
     db.prepare('DELETE FROM movimientos_inv WHERE variante_id=?').run(v.id);
@@ -450,6 +457,7 @@ app.put('/api/clientes/:id', h((req) => {
 app.post('/api/clientes/:id/baja', h((req) => {
   const s = saldoCliente(req.params.id);
   if (s > 0.009) falla('No se puede dar de baja: todavía debe $' + s.toFixed(2));
+  if (db.prepare(`SELECT 1 FROM prestamos WHERE cliente_id=? AND estado='abierto'`).get(req.params.id)) falla('No se puede dar de baja: tiene pares prestados');
   if (db.prepare(`SELECT 1 FROM apartados WHERE cliente_id=? AND estado='activo'`).get(req.params.id)) falla('No se puede dar de baja: tiene un apartado pendiente');
   db.prepare('UPDATE clientes SET activo=0 WHERE id=?').run(req.params.id);
   return { ok: true };
@@ -617,7 +625,9 @@ function obtenerVenta(id) {
     SELECT v.*, c.nombre AS cliente, c.telefono AS cliente_tel FROM ventas v LEFT JOIN clientes c ON c.id=v.cliente_id WHERE v.id=?
   `).get(id);
   if (!v) return null;
-  v.items = db.prepare('SELECT * FROM venta_items WHERE venta_id=? ORDER BY id').all(id);
+  v.items = vendidoDe.all(id);
+  v.devoluciones = db.prepare('SELECT id, fecha, valor, nuevos, venta_nueva_id, reembolso, a_cuenta, cobrado, usuario FROM devoluciones WHERE venta_id=? ORDER BY id').all(id);
+  v.de_cambio = db.prepare('SELECT id, venta_id FROM devoluciones WHERE venta_nueva_id=?').get(id) || null;
   if (v.cliente_id) {
     v.saldo_cliente = saldoCliente(v.cliente_id);
     // Saldo que traía el cliente justo antes de esta venta
@@ -643,7 +653,8 @@ app.get('/api/ventas', h((req) => {
   const hasta = txt(req.query.hasta) || '9999-12-31';
   const tipos = req.query.adeudos === '1' ? `('contado','credito','adeudo')` : `('contado','credito')`;
   return db.prepare(`
-    SELECT v.id, v.fecha, v.tipo, v.total, v.pago_inicial, v.metodo, v.cancelada, v.usuario, v.cancelada_por, v.apartado_id, c.nombre AS cliente,
+    SELECT v.id, v.fecha, v.tipo, v.total, v.pago_inicial, v.metodo, v.cancelada, v.usuario, v.cancelada_por, v.apartado_id, v.prestamo_id, v.credito_devolucion, c.nombre AS cliente,
+      (SELECT COUNT(*) FROM devoluciones d WHERE d.venta_id=v.id) AS cambios,
       (SELECT GROUP_CONCAT(descripcion || CASE WHEN talla<>'' THEN ' talla ' || talla ELSE '' END ||
               CASE WHEN cantidad>1 THEN ' x' || cantidad ELSE '' END, ', ')
        FROM venta_items WHERE venta_id=v.id) AS articulos
@@ -658,6 +669,10 @@ app.post('/api/ventas/:id/cancelar', h((req) => {
   if (!v) falla('Venta no encontrada');
   if (v.cancelada) falla('Esa venta ya estaba cancelada');
   if (v.apartado_id) falla(`Esta venta es la entrega del apartado #${v.apartado_id}; no se puede cancelar`);
+  if (v.prestamo_id) falla(`Esta venta es del préstamo #${v.prestamo_id}; no se puede cancelar`);
+  if (v.tipo === 'adeudo' && v.total < 0) falla('Esa es una devolución abonada a la cuenta; no se puede cancelar');
+  if (v.credito_devolucion > 0) falla('Esta venta es parte de un cambio; no se puede cancelar');
+  if (db.prepare('SELECT 1 FROM devoluciones WHERE venta_id=?').get(v.id)) falla('Esta venta ya tiene cambios o devoluciones; no se puede cancelar');
   db.transaction(() => {
     db.prepare(`UPDATE ventas SET cancelada=1, cancelada_fecha=datetime('now','localtime') WHERE id=?`).run(v.id);
     const items = db.prepare('SELECT * FROM venta_items WHERE venta_id=? AND variante_id IS NOT NULL').all(v.id);
@@ -860,6 +875,245 @@ app.post('/api/apartados/:id/cancelar', h((req) => {
 }));
 
 // =====================================================================
+// CAMBIOS Y DEVOLUCIONES
+// =====================================================================
+// Sobre una venta: el cliente regresa pares (vuelven al inventario) y
+// opcionalmente se lleva otros (venta nueva). El valor de lo que regresa
+// paga primero lo nuevo; si sobra, se le devuelve dinero o se abona a su
+// cuenta; si falta, paga la diferencia ahora o se le fía.
+const vendidoDe = db.prepare(`
+  SELECT i.*, COALESCE((SELECT SUM(d.cantidad) FROM devolucion_items d WHERE d.venta_item_id = i.id), 0) AS devuelto
+  FROM venta_items i WHERE i.venta_id = ? ORDER BY i.id`);
+
+function obtenerDevolucion(id) {
+  const d = db.prepare(`
+    SELECT d.*, c.nombre AS cliente, c.telefono AS cliente_tel, v.fecha AS venta_fecha
+    FROM devoluciones d JOIN ventas v ON v.id = d.venta_id LEFT JOIN clientes c ON c.id = d.cliente_id WHERE d.id = ?`).get(id);
+  if (!d) return null;
+  d.regresa = db.prepare('SELECT * FROM devolucion_items WHERE devolucion_id=? ORDER BY id').all(id);
+  d.lleva = d.venta_nueva_id ? db.prepare('SELECT * FROM venta_items WHERE venta_id=? ORDER BY id').all(d.venta_nueva_id) : [];
+  d.venta_nueva = d.venta_nueva_id ? db.prepare('SELECT id, tipo, total, pago_inicial, metodo, recibido, credito_devolucion FROM ventas WHERE id=?').get(d.venta_nueva_id) : null;
+  if (d.cliente_id) d.saldo_cliente = saldoCliente(d.cliente_id);
+  return d;
+}
+
+app.get('/api/devoluciones/:id', h((req) => {
+  const d = obtenerDevolucion(req.params.id);
+  if (!d) falla('Cambio no encontrado');
+  return d;
+}));
+
+app.post('/api/ventas/:id/devolucion', h((req) => {
+  const b = req.body;
+  const esEncargado = req.usuario && req.usuario.rol === 'encargado';
+  const id = db.transaction(() => {
+    const v = db.prepare('SELECT * FROM ventas WHERE id=?').get(req.params.id);
+    if (!v) falla('Venta no encontrada');
+    if (v.cancelada) falla('Esa venta está cancelada');
+    if (!['contado', 'credito'].includes(v.tipo)) falla('Esa nota no es una venta');
+    if (v.prestamo_id) falla('Esa venta es de un préstamo; los regresos se manejan desde el préstamo');
+    const vendidos = new Map(vendidoDe.all(v.id).map((i) => [i.id, i]));
+    const factor = v.subtotal > 0 ? v.total / v.subtotal : 1;   // reparte el descuento de la venta
+    const regresa = [];
+    for (const r of Array.isArray(b.regresa) ? b.regresa : []) {
+      const cant = parseInt(r.cantidad, 10);
+      if (!cant) continue;
+      const it = vendidos.get(parseInt(r.venta_item_id, 10));
+      if (!it) falla('Un artículo no es de esta venta');
+      if (cant < 0 || cant > it.cantidad - it.devuelto) falla(`De ${it.descripcion} solo puede regresar ${it.cantidad - it.devuelto}`);
+      regresa.push({ it, cant, importe: r2(it.precio * factor * cant) });
+    }
+    if (!regresa.length) falla('Elige qué pares regresa el cliente');
+    const valor = r2(regresa.reduce((s, x) => s + x.importe, 0));
+
+    const d = db.prepare('INSERT INTO devoluciones (venta_id, cliente_id, valor, notas) VALUES (?,?,?,?)')
+      .run(v.id, v.cliente_id, valor, txt(b.notas));
+    const devId = d.lastInsertRowid;
+    // 1) Lo que regresa vuelve al inventario
+    for (const x of regresa) {
+      db.prepare(`INSERT INTO devolucion_items (devolucion_id, venta_item_id, variante_id, descripcion, talla, cantidad, importe) VALUES (?,?,?,?,?,?,?)`)
+        .run(devId, x.it.id, x.it.variante_id, x.it.descripcion, x.it.talla, x.cant, x.importe);
+      if (x.it.variante_id) {
+        db.prepare('UPDATE variantes SET existencia = existencia + ? WHERE id=?').run(x.cant, x.it.variante_id);
+        db.prepare(`INSERT INTO movimientos_inv (variante_id, tipo, cantidad, referencia) VALUES (?, 'devolucion', ?, ?)`)
+          .run(x.it.variante_id, x.cant, `Cambio #${devId} (venta #${v.id})`);
+      }
+    }
+    // 2) Lo que se lleva (venta nueva)
+    const nuevosItems = Array.isArray(b.items) ? b.items : [];
+    let nuevos = 0, ventaNueva = null, cobrado = 0;
+    if (nuevosItems.length) {
+      const L = armarLineas(nuevosItems, b.descuento, esEncargado);
+      nuevos = L.total;
+      const aplicado = r2(Math.min(valor, nuevos));
+      const dif = r2(nuevos - valor);
+      const fiar = dif > 0.009 && b.pago === 'cuenta';
+      if (fiar && !v.cliente_id) falla('Para fiar la diferencia, la venta original debe tener cliente');
+      const metodo = METODOS.includes(b.metodo) ? b.metodo : 'efectivo';
+      let recibido = null;
+      if (dif > 0.009 && !fiar && metodo === 'efectivo' && b.recibido !== null && b.recibido !== undefined && b.recibido !== '') {
+        recibido = r2(b.recibido);
+        if (recibido < dif) falla('Lo que recibe es menor a la diferencia');
+      }
+      const nv = db.prepare(`
+        INSERT INTO ventas (tipo, cliente_id, subtotal, descuento, total, pago_inicial, metodo, notas, recibido, credito_devolucion)
+        VALUES (?,?,?,?,?,?,?,?,?,?)
+      `).run(fiar ? 'credito' : 'contado', v.cliente_id, L.subtotal, L.descuento, nuevos, fiar ? aplicado : nuevos, metodo,
+        `Cambio #${devId} de la venta #${v.id}`, recibido, aplicado);
+      ventaNueva = nv.lastInsertRowid;
+      const insItem = db.prepare('INSERT INTO venta_items (venta_id, variante_id, descripcion, talla, cantidad, precio, importe) VALUES (?,?,?,?,?,?,?)');
+      for (const l of L.lineas) {
+        insItem.run(ventaNueva, l.varianteId, l.descripcion, l.talla, l.cantidad, l.precio, l.importe);
+        if (l.varianteId) {
+          db.prepare('UPDATE variantes SET existencia = existencia - ? WHERE id=?').run(l.cantidad, l.varianteId);
+          db.prepare(`INSERT INTO movimientos_inv (variante_id, tipo, cantidad, referencia) VALUES (?, 'venta', ?, ?)`)
+            .run(l.varianteId, -l.cantidad, `Venta #${ventaNueva} (cambio #${devId})`);
+        }
+      }
+      if (dif > 0.009 && !fiar) cobrado = dif;
+    }
+    // 3) Si sobra a favor del cliente: dinero o abono a su cuenta
+    const favor = r2(valor - nuevos);
+    let reembolso = 0, reembolsoMetodo = null, aCuenta = 0;
+    if (favor > 0.009) {
+      if (!esEncargado) falla(`Devolver dinero solo lo puede hacer ${nombresEncargados()}`);
+      if (b.favor === 'cuenta') {
+        if (!v.cliente_id) falla('Esa venta no tiene cliente para abonarle a su cuenta');
+        aCuenta = favor;
+        const nota = `Devolución (cambio #${devId}, venta #${v.id})`;
+        const a = db.prepare(`INSERT INTO ventas (tipo, cliente_id, subtotal, total, pago_inicial, notas) VALUES ('adeudo', ?, ?, ?, 0, ?)`)
+          .run(v.cliente_id, -favor, -favor, nota);
+        db.prepare(`INSERT INTO venta_items (venta_id, descripcion, cantidad, precio, importe) VALUES (?,?,1,?,?)`).run(a.lastInsertRowid, nota, -favor, -favor);
+      } else {
+        reembolso = favor;
+        reembolsoMetodo = METODOS.includes(b.favor) ? b.favor : 'efectivo';
+      }
+    }
+    db.prepare(`UPDATE devoluciones SET nuevos=?, venta_nueva_id=?, reembolso=?, reembolso_metodo=?, a_cuenta=?, cobrado=? WHERE id=?`)
+      .run(nuevos, ventaNueva, reembolso, reembolsoMetodo, aCuenta, cobrado, devId);
+    return devId;
+  })();
+  return obtenerDevolucion(id);
+}));
+
+// =====================================================================
+// PRÉSTAMOS A OTRAS TIENDAS
+// =====================================================================
+// Se prestan pares (salen del inventario disponible). Después, por cada par:
+// regresa (vuelve al inventario) o se paga al precio acordado (venta de
+// contado, o a su cuenta como fiado). Solo encargados.
+const SQL_PREST_PEND = `(SELECT COALESCE(SUM(cantidad - regresados - pagados),0) FROM prestamo_items WHERE prestamo_id = p.id)`;
+function obtenerPrestamo(id) {
+  const p = db.prepare(`
+    SELECT p.*, c.nombre AS cliente, c.telefono AS cliente_tel, ${SQL_PREST_PEND} AS pendientes
+    FROM prestamos p JOIN clientes c ON c.id = p.cliente_id WHERE p.id = ?`).get(id);
+  if (!p) return null;
+  p.items = db.prepare('SELECT *, cantidad - regresados - pagados AS pendientes FROM prestamo_items WHERE prestamo_id=? ORDER BY id').all(id);
+  p.movs = db.prepare('SELECT * FROM prestamo_movs WHERE prestamo_id=? ORDER BY fecha, id').all(id);
+  p.valor_pendiente = r2(p.items.reduce((s, i) => s + i.pendientes * i.precio, 0));
+  return p;
+}
+
+app.get('/api/prestamos', h((req) => {
+  const estado = ['abierto', 'cerrado'].includes(req.query.estado) ? req.query.estado : null;
+  const cliente = req.query.cliente_id ? parseInt(req.query.cliente_id, 10) : null;
+  return db.prepare(`
+    SELECT p.id, p.fecha, p.estado, p.usuario, p.cerrado, c.id AS cliente_id, c.nombre AS cliente, c.telefono AS cliente_tel,
+      ${SQL_PREST_PEND} AS pendientes,
+      (SELECT COALESCE(SUM(cantidad),0) FROM prestamo_items WHERE prestamo_id=p.id) AS pares,
+      (SELECT ROUND(COALESCE(SUM((cantidad - regresados - pagados) * precio),0),2) FROM prestamo_items WHERE prestamo_id=p.id) AS valor_pendiente,
+      CAST(julianday(date('now','localtime')) - julianday(date(p.fecha)) AS INTEGER) AS dias,
+      (SELECT GROUP_CONCAT(descripcion || ' talla ' || talla || CASE WHEN cantidad>1 THEN ' x' || cantidad ELSE '' END, ', ')
+       FROM prestamo_items WHERE prestamo_id=p.id) AS articulos
+    FROM prestamos p JOIN clientes c ON c.id = p.cliente_id
+    WHERE (? IS NULL OR p.estado = ?) AND (? IS NULL OR p.cliente_id = ?)
+    ORDER BY CASE p.estado WHEN 'abierto' THEN 0 ELSE 1 END, p.fecha ${estado === 'abierto' ? 'ASC' : 'DESC'}
+    LIMIT 300
+  `).all(estado, estado, cliente, cliente);
+}));
+
+app.get('/api/prestamos/:id', h((req) => {
+  const p = obtenerPrestamo(req.params.id);
+  if (!p) falla('Préstamo no encontrado');
+  return p;
+}));
+
+app.post('/api/prestamos', h((req) => {
+  const b = req.body;
+  const clienteId = parseInt(b.cliente_id, 10);
+  if (!clienteId || !db.prepare('SELECT 1 FROM clientes WHERE id=? AND activo=1').get(clienteId)) falla('Elige a quién se le prestan');
+  const items = Array.isArray(b.items) ? b.items : [];
+  if (items.some((i) => !i.variante_id)) falla('Solo se pueden prestar pares del inventario');
+  const id = db.transaction(() => {
+    const { lineas } = armarLineas(items, 0, true);
+    const r = db.prepare('INSERT INTO prestamos (cliente_id, notas) VALUES (?,?)').run(clienteId, txt(b.notas));
+    const pid = r.lastInsertRowid;
+    const ins = db.prepare('INSERT INTO prestamo_items (prestamo_id, variante_id, descripcion, talla, cantidad, precio) VALUES (?,?,?,?,?,?)');
+    for (const l of lineas) {
+      ins.run(pid, l.varianteId, l.descripcion, l.talla, l.cantidad, l.precio);
+      db.prepare('UPDATE variantes SET existencia = existencia - ? WHERE id=?').run(l.cantidad, l.varianteId);
+      db.prepare(`INSERT INTO movimientos_inv (variante_id, tipo, cantidad, referencia) VALUES (?, 'prestamo', ?, ?)`)
+        .run(l.varianteId, -l.cantidad, 'Préstamo #' + pid);
+    }
+    const pares = lineas.reduce((s, l) => s + l.cantidad, 0);
+    db.prepare('INSERT INTO prestamo_movs (prestamo_id, detalle) VALUES (?,?)').run(pid, `Se prestaron ${pares} ${pares === 1 ? 'par' : 'pares'}`);
+    return pid;
+  })();
+  return obtenerPrestamo(id);
+}));
+
+app.post('/api/prestamos/:id/resolver', h((req) => {
+  const b = req.body;
+  const out = db.transaction(() => {
+    const p = obtenerPrestamo(req.params.id);
+    if (!p) falla('Préstamo no encontrado');
+    if (p.estado !== 'abierto') falla('Ese préstamo ya está cerrado');
+    const items = new Map(p.items.map((i) => [i.id, i]));
+    const regresa = [], paga = [];
+    for (const l of Array.isArray(b.lineas) ? b.lineas : []) {
+      const it = items.get(parseInt(l.item_id, 10));
+      if (!it) falla('Un par no es de este préstamo');
+      const rg = parseInt(l.regresa, 10) || 0, pg = parseInt(l.paga, 10) || 0;
+      if (rg < 0 || pg < 0) falla('Cantidad no válida');
+      if (rg + pg > it.pendientes) falla(`De ${it.descripcion} talla ${it.talla} solo quedan ${it.pendientes} pendientes`);
+      if (rg) regresa.push({ it, n: rg });
+      if (pg) paga.push({ it, n: pg });
+    }
+    if (!regresa.length && !paga.length) falla('No marcaste ningún par');
+    const partes = [];
+    for (const { it, n } of regresa) {
+      db.prepare('UPDATE prestamo_items SET regresados = regresados + ? WHERE id=?').run(n, it.id);
+      db.prepare('UPDATE variantes SET existencia = existencia + ? WHERE id=?').run(n, it.variante_id);
+      db.prepare(`INSERT INTO movimientos_inv (variante_id, tipo, cantidad, referencia) VALUES (?, 'prestamo-regreso', ?, ?)`)
+        .run(it.variante_id, n, 'Regreso préstamo #' + p.id);
+    }
+    if (regresa.length) { const n = regresa.reduce((s, x) => s + x.n, 0); partes.push(`Regresó ${n} ${n === 1 ? 'par' : 'pares'}`); }
+    let ventaId = null;
+    if (paga.length) {
+      const fiar = b.forma === 'cuenta';
+      const metodo = METODOS.includes(b.metodo) ? b.metodo : 'efectivo';
+      const total = r2(paga.reduce((s, x) => s + x.n * x.it.precio, 0));
+      const v = db.prepare(`
+        INSERT INTO ventas (tipo, cliente_id, subtotal, total, pago_inicial, metodo, notas, prestamo_id) VALUES (?,?,?,?,?,?,?,?)
+      `).run(fiar ? 'credito' : 'contado', p.cliente_id, total, total, fiar ? 0 : total, metodo, `Préstamo #${p.id}`, p.id);
+      ventaId = v.lastInsertRowid;
+      const ins = db.prepare('INSERT INTO venta_items (venta_id, variante_id, descripcion, talla, cantidad, precio, importe) VALUES (?,?,?,?,?,?,?)');
+      for (const { it, n } of paga) {
+        ins.run(ventaId, it.variante_id, it.descripcion, it.talla, n, it.precio, r2(n * it.precio));   // el inventario ya salió al prestar
+        db.prepare('UPDATE prestamo_items SET pagados = pagados + ? WHERE id=?').run(n, it.id);
+      }
+      const n = paga.reduce((s, x) => s + x.n, 0);
+      partes.push(`${fiar ? 'Se cargaron a su cuenta' : 'Pagó'} ${n} ${n === 1 ? 'par' : 'pares'} (${'$' + total.toFixed(2)}${fiar ? '' : ', ' + metodo})`);
+    }
+    db.prepare('INSERT INTO prestamo_movs (prestamo_id, detalle, venta_id) VALUES (?,?,?)').run(p.id, partes.join(' · '), ventaId);
+    const quedan = db.prepare(`SELECT COALESCE(SUM(cantidad - regresados - pagados),0) n FROM prestamo_items WHERE prestamo_id=?`).get(p.id).n;
+    if (!quedan) db.prepare(`UPDATE prestamos SET estado='cerrado', cerrado=datetime('now','localtime') WHERE id=?`).run(p.id);
+    return { ventaId };
+  })();
+  return { prestamo: obtenerPrestamo(req.params.id), venta: out.ventaId ? obtenerVenta(out.ventaId) : null };
+}));
+
+// =====================================================================
 // GASTOS / SALIDAS DE CAJA
 // =====================================================================
 app.post('/api/gastos', h((req) => {
@@ -886,7 +1140,7 @@ app.get('/api/corte', h((req) => {
   const fecha = txt(req.query.fecha) || db.prepare(`SELECT date('now','localtime') d`).get().d;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) falla('Fecha no válida');
   const porMetodo = () => Object.fromEntries(METODOS.map((m) => [m, 0]));
-  const entradas = { contado: porMetodo(), enganches: porMetodo(), abonos: porMetodo(), apartados: porMetodo() };
+  const entradas = { contado: porMetodo(), enganches: porMetodo(), abonos: porMetodo(), apartados: porMetodo(), devoluciones: porMetodo() };
 
   const ventas = db.prepare(`
     SELECT v.*, c.nombre AS cliente FROM ventas v LEFT JOIN clientes c ON c.id=v.cliente_id
@@ -899,8 +1153,9 @@ app.get('/api/corte', h((req) => {
     if (v.cancelada) { canceladas++; continue; }
     piezas += v.items.reduce((s, i) => s + i.cantidad, 0);
     // La entrega de un apartado cuenta como venta, pero su dinero ya entró con los pagos del apartado
-    if (v.tipo === 'contado') { ventaContado += v.total; if (!v.apartado_id) entradas.contado[v.metodo] += v.total; }
-    else { ventaCredito += v.total; entradas.enganches[v.metodo] += v.pago_inicial; }
+    // En un cambio, lo que se paga con el valor de lo regresado (credito_devolucion) no es dinero nuevo
+    if (v.tipo === 'contado') { ventaContado += v.total; if (!v.apartado_id) entradas.contado[v.metodo] += v.total - v.credito_devolucion; }
+    else { ventaCredito += v.total; entradas.enganches[v.metodo] += v.pago_inicial - v.credito_devolucion; }
   }
   const abonos = db.prepare(`
     SELECT a.*, c.nombre AS cliente FROM abonos a JOIN clientes c ON c.id=a.cliente_id
@@ -913,6 +1168,13 @@ app.get('/api/corte', h((req) => {
     WHERE date(p.fecha)=? ORDER BY p.fecha
   `).all(fecha);
   for (const p of pagosApartados) if (!p.cancelado) entradas.apartados[p.metodo] += p.tipo === 'pago' ? p.monto : -p.monto;
+  const devoluciones = db.prepare(`
+    SELECT d.*, c.nombre AS cliente,
+      (SELECT GROUP_CONCAT(descripcion || CASE WHEN talla<>'' THEN ' talla ' || talla ELSE '' END, ', ') FROM devolucion_items WHERE devolucion_id=d.id) AS regresa
+    FROM devoluciones d LEFT JOIN clientes c ON c.id=d.cliente_id WHERE date(d.fecha)=? ORDER BY d.fecha
+  `).all(fecha);
+  for (const d of devoluciones) if (d.reembolso > 0) entradas.devoluciones[d.reembolso_metodo] -= d.reembolso;
+  const valorDevuelto = devoluciones.reduce((s, d) => s + d.valor, 0);
   const gastos = db.prepare(`SELECT * FROM gastos WHERE date(fecha)=? ORDER BY fecha`).all(fecha);
   const totalGastos = gastos.filter((g) => !g.cancelado).reduce((s, g) => s + g.monto, 0);
 
@@ -940,13 +1202,13 @@ app.get('/api/corte', h((req) => {
       venta_contado: r2(ventaContado),
       venta_credito: r2(ventaCredito),
       venta_total: r2(ventaContado + ventaCredito),
-      piezas, canceladas,
+      piezas, canceladas, devuelto: r2(valorDevuelto),
       gastos: r2(totalGastos),
       entradas, total_por_metodo: totalPorMetodo,
       ingreso_total: r2(METODOS.reduce((s, m) => s + totalPorMetodo[m], 0)),
       efectivo_en_caja: efectivoMovs,
     },
-    ventas, abonos, gastos, apartados: pagosApartados,
+    ventas, abonos, gastos, apartados: pagosApartados, devoluciones,
   };
 }));
 
@@ -1009,7 +1271,16 @@ app.get('/api/reportes', h((req) => {
   totales.piezas = g.piezas;
   totales.costo = r2(g.costo);
   const descuentos = db.prepare(`SELECT COALESCE(SUM(descuento),0) d FROM ventas WHERE cancelada=0 AND tipo IN ('contado','credito') AND date(fecha) BETWEEN ? AND ?`).get(desde, hasta).d;
-  totales.utilidad = r2(g.venta - descuentos - g.costo);
+  const dv = db.prepare(`
+    SELECT COALESCE(SUM(di.importe),0) AS valor, COALESCE(SUM(di.cantidad * COALESCE(p.costo,0)),0) AS costo, COALESCE(SUM(di.cantidad),0) AS piezas
+    FROM devolucion_items di JOIN devoluciones d ON d.id=di.devolucion_id
+    LEFT JOIN variantes va ON va.id=di.variante_id LEFT JOIN productos p ON p.id=va.producto_id
+    WHERE date(d.fecha) BETWEEN ? AND ?
+  `).get(desde, hasta);
+  totales.devoluciones = r2(dv.valor);
+  totales.piezas_devueltas = dv.piezas;
+  totales.costo = r2(g.costo - dv.costo);
+  totales.utilidad = r2(g.venta - descuentos - g.costo - (dv.valor - dv.costo));
   for (const k of ['contado', 'credito', 'abonos', 'gastos']) totales[k] = r2(totales[k]);
 
   const porDia = db.prepare(`
@@ -1090,7 +1361,7 @@ app.post('/api/respaldos', async (req, res) => {
 app.get('/api/sistema/conteo', h(() => {
   const n = (t, w = '') => db.prepare(`SELECT COUNT(*) AS n FROM ${t} ${w}`).get().n;
   return {
-    ventas: n('ventas'), abonos: n('abonos'), gastos: n('gastos'), cajas: n('cajas'), apartados: n('apartados'),
+    ventas: n('ventas'), abonos: n('abonos'), gastos: n('gastos'), cajas: n('cajas'), apartados: n('apartados'), prestamos: n('prestamos'), devoluciones: n('devoluciones'),
     clientes: n('clientes'), modelos: n('productos'), tallas: n('variantes'),
     piezas: db.prepare('SELECT COALESCE(SUM(existencia),0) AS n FROM variantes').get().n,
   };
@@ -1112,6 +1383,11 @@ app.post('/api/sistema/poner-en-cero', async (req, res) => {
     setUsuario(req.usuario);
     db.transaction(() => {
       db.exec(`
+        DELETE FROM devolucion_items;
+        DELETE FROM devoluciones;
+        DELETE FROM prestamo_movs;
+        DELETE FROM prestamo_items;
+        DELETE FROM prestamos;
         DELETE FROM apartado_pagos;
         DELETE FROM apartado_items;
         DELETE FROM apartados;
