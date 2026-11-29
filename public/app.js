@@ -1659,12 +1659,14 @@ rutas.usuarios = async () => {
 
 // ---------- sesión ----------
 let USR = null;
+// Foto opcional de cada usuario: public/fotos/<nombre sin acentos, minúsculas>.png (ej. martin.png).
+// Si no hay foto, se muestra el emoji.
+const slugNombre = (n) => n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-');
+const fotoUsuario = (u, clase, emoji = '👤') =>
+  `<span class="${clase}"><img src="/fotos/${slugNombre(u.nombre)}.png" alt="" onerror="this.parentNode.classList.add('sin-foto');this.replaceWith('${emoji}')"></span>`;
 function aplicarUsuario() {
   document.body.classList.toggle('apoyo', !!USR && !USR.encargado);
-  // Foto opcional: public/fotos/<nombre sin acentos, minúsculas>.png (ej. martin.png)
-  const slug = USR ? USR.nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-') : '';
-  $('#usuario').innerHTML = USR ? `<img class="usr-foto" src="fotos/${slug}.png" alt="" onerror="this.remove()">
-    <div class="usr-nombre">👤 ${esc(USR.nombre)}</div>
+  $('#usuario').innerHTML = USR ? `<div class="usr-fila">${fotoUsuario(USR, 'usr-foto')}<div class="usr-nombre">${esc(USR.nombre)}</div></div>
     <button class="chico" id="cambiarUsr">Cambiar usuario</button> <button class="chico" id="miNip" title="Cambiar mi NIP">🔑</button>` : '';
   if (!USR) return;
   $('#cambiarUsr').onclick = async () => { try { await POST('/api/sesion/salir'); } catch {} USR = null; pantallaEntrar(); };
@@ -1693,12 +1695,12 @@ async function pantallaEntrar() {
   try { usuarios = await GET('/api/sesion/usuarios'); } catch (e) { pant.innerHTML = `<div class="entrar-caja"><p class="rojo">${esc(e.message)}</p></div>`; return; }
   const elegir = () => {
     pant.innerHTML = `<div class="entrar-caja"><img src="/logo.png" alt="${NEGOCIO}" class="logo-entrar"><p class="suave">¿Quién va a atender?</p>
-      <div class="entrar-usuarios">${usuarios.map((u) => `<button data-u="${u.id}">${u.rol === 'encargado' ? '👤' : '🙋'} ${esc(u.nombre)}</button>`).join('')}</div></div>`;
+      <div class="entrar-usuarios">${usuarios.map((u) => `<button data-u="${u.id}">${fotoUsuario(u, 'entrar-foto', u.rol === 'encargado' ? '👤' : '🙋')}<span>${esc(u.nombre)}</span></button>`).join('')}</div></div>`;
     $$('[data-u]', pant).forEach((b) => b.onclick = () => pedirNip(usuarios.find((u) => String(u.id) === b.dataset.u)));
   };
   const pedirNip = (u) => {
     const nuevo = !u.tiene_nip;
-    pant.innerHTML = `<div class="entrar-caja"><div class="marca-grande">👤 ${esc(u.nombre)}</div>
+    pant.innerHTML = `<div class="entrar-caja">${fotoUsuario(u, 'nip-foto', u.rol === 'encargado' ? '👤' : '🙋')}<div class="marca-grande">${esc(u.nombre)}</div>
       <form class="form-nip">
         <p class="suave">${nuevo ? 'Es tu primera vez: crea un NIP de 4 números y no lo olvides.' : 'Escribe tu NIP'}</p>
         <input name="nip" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••" required>

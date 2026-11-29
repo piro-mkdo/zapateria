@@ -155,14 +155,22 @@ tfoot td { font-weight: 700; }
 body.apoyo .solo-enc { display: none !important; }
 .quien { color: var(--suave); font-size: 12px; white-space: nowrap; }
 .usuario { padding: 10px 16px; border-top: 1px solid rgba(255,255,255,.12); color: #fff; }
-.usuario .usr-nombre { font-weight: 700; margin-bottom: 6px; }
-.usuario .usr-foto { display: block; width: 130px; height: 130px; border-radius: 50%; object-fit: cover; margin: 0 auto 12px; border: 3px solid rgba(255,255,255,.85); box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+.usuario .usr-fila { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.usuario .usr-nombre { font-weight: 700; font-size: 16px; }
+/* Fotos de usuario (círculo con borde café; si no hay foto, emoji) */
+.usr-foto, .entrar-foto, .nip-foto { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  border-radius: 50%; overflow: hidden; border: 2px solid var(--primario); background: #3d342d; }
+.usr-foto img, .entrar-foto img, .nip-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.usr-foto { width: 56px; height: 56px; font-size: 26px; }
+.entrar-foto { width: 64px; height: 64px; font-size: 30px; background: #f4efe8; }
+.nip-foto { width: 120px; height: 120px; font-size: 56px; background: #f4efe8; border-width: 3px; margin: 0 auto 10px; display: flex; }
+.sin-foto { border-color: transparent; background: transparent; }
 .usuario button { background: transparent; color: #ddd; border-color: rgba(255,255,255,.3); }
 .entrar { position: fixed; inset: 0; z-index: 50; background: var(--fondo, #f4f1ec); display: flex; align-items: center; justify-content: center; }
 .entrar-caja { background: var(--panel); border: 1px solid var(--borde); border-radius: 14px; padding: 32px 36px; min-width: 360px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.08); }
 .marca-grande { font-size: 28px; font-weight: 800; margin-bottom: 6px; }
 .entrar-usuarios { display: grid; gap: 10px; margin-top: 16px; }
-.entrar-usuarios button { font-size: 20px; padding: 16px 20px; }
+.entrar-usuarios button { font-size: 20px; padding: 10px 20px; display: flex; align-items: center; gap: 16px; text-align: left; }
 .form-nip { display: grid; gap: 12px; margin-top: 10px; }
 .form-nip input { font-size: 30px; text-align: center; letter-spacing: 12px; padding: 10px; }
 .menu .usuario { margin-top: auto; }
