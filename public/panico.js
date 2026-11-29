@@ -10,6 +10,9 @@
   const FOTOS_EN = [700, 4000, 9000];   // ms después de activar
   let pulsos = [];
   let activo = false;
+  let configurado = null;   // se revisa al abrir el sistema; si no está configurado, F9 no hace nada
+  const revisar = () => fetch('/api/panico/estado').then((r) => r.json()).then((e) => { configurado = !!e.configurado; }).catch(() => {});
+  revisar();
 
   async function enviar(url, cuerpo) {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
@@ -72,6 +75,10 @@
     const ahora = Date.now();
     pulsos = pulsos.filter((t) => ahora - t < VENTANA_MS);
     pulsos.push(ahora);
-    if (pulsos.length >= VECES) { pulsos = []; activar(false).catch(() => {}); }
+    if (pulsos.length >= VECES) {
+      pulsos = [];
+      if (configurado === false) { revisar(); return; }   // por si lo configuraron después
+      activar(false).catch(() => {});
+    }
   }, true);
 })();
