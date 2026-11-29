@@ -1478,7 +1478,7 @@ function fechaHora(iso) {
   return fFecha(isoDia(d), false) + ' ' + h;
 }
 rutas.respaldos = async () => {
-  const [r, dv] = await Promise.all([GET('/api/respaldos'), GET('/api/respaldos/drive').catch(() => ({ configurado: false }))]);
+  const [r, dv, pn] = await Promise.all([GET('/api/respaldos'), GET('/api/respaldos/drive').catch(() => ({ configurado: false })), GET('/api/panico/estado').catch(() => ({ configurado: false }))]);
   const panelDrive = !dv.configurado
     ? `<div class="panel caja-estado aviso-caja"><div><b>☁️ Google Drive no está conectado</b><div class="chico suave">Los respaldos solo están en esta laptop. Si se descompone o se pierde, se pierde todo. Pídele a Piro que lo conecte.</div></div></div>`
     : `<div class="panel caja-estado ${dv.error && (!dv.ok || new Date(dv.intento) > new Date(dv.ok)) ? 'aviso-caja' : ''}"><div>
@@ -1498,12 +1498,26 @@ rutas.respaldos = async () => {
       ${r.archivos.map((a) => `<tr><td>${esc(a.archivo)}</td><td>${new Date(a.fecha).toLocaleString('es-MX')}</td><td class="num">${(a.tamano / 1024).toFixed(0)} KB</td>
         <td class="num"><a class="btn chico" href="/api/respaldos/${encodeURIComponent(a.archivo)}">Descargar</a></td></tr>`).join('')}
     </tbody></table>` : '<div class="vacio">Todavía no hay respaldos.</div>'}</div>
+    <div class="panel caja-estado ${pn.configurado ? '' : 'aviso-caja'}"><div>
+      <b>🚨 Botón de pánico</b> · ${pn.configurado ? `avisa por Telegram a: <b>${pn.destinos.map(esc).join(', ')}</b>` : 'todavía no está configurado en esta laptop. Pídele a Piro que lo configure.'}
+      <div class="chico suave">Se activa apretando <b>F9 tres veces seguidas</b>, en cualquier pantalla del sistema (aunque nadie haya entrado). No cambia nada en la pantalla: manda el aviso y 3 fotos de la cámara.
+      Cuando el aviso sale bien, aparece un puntito verde junto a la hora por 2 minutos. La laptop necesita internet.</div></div>
+      ${pn.configurado ? '<button id="probar-panico">Enviar una prueba</button>' : ''}</div>
     <div class="panel" style="border-color:var(--rojo)">
       <div class="entre"><div><b class="rojo">⚠️ Poner el sistema en cero</b>
         <div class="chico suave">Borra ventas, fiados, abonos, apartados, gastos y cortes de caja. Conserva los modelos, tallas y precios, pero deja todas las existencias en 0. Úsalo solo para arrancar de verdad después de las pruebas.</div></div>
         <button class="peligro" id="cero">Poner en cero…</button></div>
     </div>`;
   $('#cero').onclick = ponerEnCero;
+  $('#probar-panico')?.addEventListener('click', async (e) => {
+    if (!(await confirmar('Se enviará un mensaje de PRUEBA por Telegram con 3 fotos de la cámara. La primera vez Chrome pedirá permiso para usar la cámara: denle <b>Permitir</b>.', 'Enviar prueba', false))) return;
+    const b = $('#probar-panico'); b.disabled = true; b.textContent = 'Enviando…';
+    try {
+      const r = await window.panicoActivar(true);
+      aviso(r ? `Prueba enviada a ${r.enviados} de ${r.destinos} · ${r.fotos ? r.fotos + ' fotos' : (r.error || 'sin fotos')}` : 'Espera unos segundos');
+    } catch (x) { err(x); }
+    b.disabled = false; b.textContent = 'Enviar una prueba';
+  });
   $('#ahora').onclick = async () => { try { await POST('/api/respaldos'); aviso('Respaldo creado'); rutas.respaldos(); } catch (e) { err(e); } };
   $('#subir-drive')?.addEventListener('click', async (e) => {
     const b = e.currentTarget; b.disabled = true; b.textContent = 'Subiendo…';

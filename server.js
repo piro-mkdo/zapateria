@@ -4,11 +4,13 @@ const express = require('express');
 const crypto = require('crypto');
 const { setUsuario, db, DATA_DIR, BACKUP_DIR, respaldar, respaldoDelDia } = require('./db');
 const drive = require('./drive');
+const panico = require('./panico');
+panico.iniciar(DATA_DIR);
 
 const PORT = Number(process.env.PORT) || 3030;
 const HOST = process.env.HOST || '127.0.0.1';
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '3mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------- utilidades ----------
@@ -89,7 +91,8 @@ function nombresEncargados() {
   return n.length > 1 ? n.slice(0, -1).join(', ') + ' o ' + n[n.length - 1] : (n[0] || 'un encargado');
 }
 
-const RUTAS_PUBLICAS = ['/api/version', '/api/sesion/usuarios', '/api/sesion/entrar', '/api/sesion/yo', '/api/sesion/salir'];
+// El botón de pánico funciona aunque nadie haya entrado al sistema (el servidor solo escucha en la propia laptop)
+const RUTAS_PUBLICAS = ['/api/version', '/api/sesion/usuarios', '/api/sesion/entrar', '/api/sesion/yo', '/api/sesion/salir', '/api/panico', '/api/panico/foto', '/api/panico/estado'];
 // Lo que sí puede hacer "Apoyo" además de consultar
 const APOYO_PUEDE = [
   ['POST', /^\/api\/ventas$/],
@@ -1134,6 +1137,19 @@ app.get('/api/respaldos/:archivo', (req, res) => {
   const nombre = path.basename(req.params.archivo);
   if (!nombre.endsWith('.db')) return res.status(400).end();
   res.download(path.join(BACKUP_DIR, nombre));
+});
+
+// =====================================================================
+// BOTÓN DE PÁNICO
+// =====================================================================
+app.get('/api/panico/estado', (req, res) => res.json(panico.estado()));
+app.post('/api/panico', async (req, res) => {
+  try { res.json(await panico.alerta({ quien: req.usuario ? req.usuario.nombre : null, prueba: !!req.body.prueba })); }
+  catch (e) { console.error('Pánico:', e.message); res.status(500).json({ error: e.message }); }
+});
+app.post('/api/panico/foto', async (req, res) => {
+  try { res.json(await panico.foto({ imagen: req.body.imagen, numero: req.body.numero, prueba: !!req.body.prueba })); }
+  catch (e) { console.error('Pánico (foto):', e.message); res.status(500).json({ error: e.message }); }
 });
 
 app.get('/api/version', (req, res) => res.json({ version: require('./package.json').version }));

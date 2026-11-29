@@ -27,6 +27,14 @@ El mismo comando sirve para instalar la primera vez y para actualizar.
 - Al **cancelar** (solo encargados), los pares regresan al inventario y se registra cuánto se le devolvió al cliente; si es en efectivo, sale de la caja de ese día.
 - Anticipos, abonos y devoluciones de apartados aparecen en el corte del día en su propio renglón.
 
+## Botón de pánico
+- Se activa apretando **F9 tres veces seguidas** en la ventana del sistema, en cualquier pantalla y aunque nadie haya entrado.
+- Manda un aviso por **Telegram** (quién estaba en el sistema, hora y dirección) y luego **3 fotos** de la cámara de la laptop. No cambia nada en la pantalla; solo aparece un puntito verde junto a la hora cuando el aviso salió.
+- Se configura una vez (y se puede volver a correr para agregar personas o grupos):
+  `curl -fsSL https://raw.githubusercontent.com/piro-mkdo/zapateria/main/scripts/configurar-panico.sh | bash`
+- La configuración (token del bot y chats) queda en `~/zapateria-datos/panico.json`, fuera del código. Cada activación se anota en `~/zapateria-datos/panico.log`.
+- **Respaldos → Enviar una prueba** manda un mensaje de prueba; la primera vez hay que darle **Permitir** a la cámara en Chrome.
+
 ## Usuarios
 - Al abrir el sistema se elige quién atiende (Martín, Claudia o Apoyo) y se escribe su NIP de 4 números. La primera vez, cada quien crea el suyo.
 - **Encargados** pueden todo. **Apoyo** puede vender, fiar, cobrar abonos, apartar, abonar y entregar apartados, registrar gastos y entradas de mercancía, y capturar el fondo y el conteo de caja; no puede cancelar, bajar precios, dar descuentos, editar modelos, ajustar inventario ni ver reportes, respaldos o usuarios.

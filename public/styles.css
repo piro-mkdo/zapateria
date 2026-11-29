@@ -185,3 +185,6 @@ table.edo th:nth-child(4) { color: #2e7d32; }
 table.edo td:nth-child(5), table.edo th:nth-child(5) { background: #f1eee8; font-weight: 700; }
 table.edo tr.cancelado td { background: transparent; }
 @media print { table.edo td, table.edo th { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+
+/* Botón de pánico: puntito discreto junto a la hora cuando el aviso salió */
+.reloj.panico-ok::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #3fa45f; margin-left: 6px; vertical-align: middle; }
