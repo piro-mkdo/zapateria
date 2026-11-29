@@ -1047,7 +1047,7 @@ rutas.corte = async (fechaParam) => {
   const fila = (etq, g) => `<tr><td>${etq}</td>${Object.keys(METODOS).map((m) => `<td class="num">${$m(g[m])}</td>`).join('')}<td class="num"><b>${$m(Object.values(g).reduce((s, x) => s + x, 0))}</b></td></tr>`;
   app.innerHTML = `
     <div class="entre"><h1>Corte del día</h1>
-      <div class="fila no-imprimir"><input type="date" id="fecha" value="${fecha}" max="${isoDia()}">${K.contado !== null ? '<button class="solo-enc" id="reabrir">🔓 Reabrir caja</button>' : ''}<button id="imprimir">🖨️ Imprimir corte</button></div></div>
+      <div class="fila no-imprimir"><input type="date" id="fecha" value="${fecha}" max="${isoDia()}">${!K.abierta && fecha === isoDia() ? '<button class="prim" id="abrir-caja">🔓 Abrir caja</button>' : ''}${K.contado === null && (K.abierta || fecha !== isoDia()) ? '<button class="prim" id="cerrar-caja">🔒 Cerrar caja</button>' : ''}${K.contado !== null ? '<button class="solo-enc" id="reabrir">🔓 Reabrir caja</button>' : ''}<button id="imprimir">🖨️ Imprimir corte</button></div></div>
     <p class="suave" style="margin-top:-10px">${DIAS[new Date(fecha + 'T12:00').getDay()]} ${fFecha(fecha, false)}
       ${K.abierta ? ` · abrió ${esc(K.abrio || '—')} a las ${K.abierta.slice(11, 16)}` : ' · <b class="rojo">la caja no se abrió</b>'}${K.cerrada ? ` · cerró${K.cerro ? ` ${esc(K.cerro)}` : ''} a las ${K.cerrada.slice(11, 16)}` : ''}</p>
     <div class="tarjetas" ${ciego ? 'style="display:none"' : ''}>
@@ -1103,6 +1103,8 @@ rutas.corte = async (fechaParam) => {
   $('#fondo').onclick = () => capturarCaja('fondo', 'Fondo de caja', 'Efectivo con el que abrieron la caja este día (el cambio).', K.fondo || '');
   $('#contado').onclick = () => cerrarCaja(fecha, recargar, K.contado);
   $('#reabrir')?.addEventListener('click', () => reabrirCaja(fecha, recargar));
+  $('#cerrar-caja')?.addEventListener('click', () => cerrarCaja(fecha, recargar));
+  $('#abrir-caja')?.addEventListener('click', () => abrirCaja(recargar));
   $('#gasto').onclick = () => {
     const caja = abrirModal(`<h2>Gasto o salida de caja</h2><form class="form">
       <label style="grid-column:1/-1">Concepto<input name="concepto" required placeholder="Comida, luz, pago a proveedor, retiro…"></label>
