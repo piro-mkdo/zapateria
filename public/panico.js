@@ -77,7 +77,8 @@
     pulsos.push(ahora);
     if (pulsos.length >= VECES) {
       pulsos = [];
-      if (configurado === false) { revisar(); return; }   // por si lo configuraron después
+      // Si al abrir no estaba configurado, se vuelve a revisar por si lo configuraron después
+      if (configurado === false) { revisar().then(() => { if (configurado) activar(false).catch(() => {}); }); return; }
       activar(false).catch(() => {});
     }
   }, true);
