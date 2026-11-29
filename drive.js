@@ -11,9 +11,14 @@ const CARPETA = 'Respaldos Zapatería';
 const ESTADO = path.join(DATA_DIR, 'drive-estado.json');
 const DIAS_EN_DRIVE = 365;
 
+// rclone se instala en ~/.local/bin (el servicio no siempre tiene esa carpeta en el PATH)
+const os = require('os');
+const RCLONE_LOCAL = path.join(os.homedir(), '.local', 'bin', 'rclone');
+const rclone = () => (fs.existsSync(RCLONE_LOCAL) ? RCLONE_LOCAL : 'rclone');
+
 function correr(args, timeout = 5 * 60 * 1000) {
   return new Promise((ok, mal) => {
-    execFile('rclone', args, { timeout }, (e, stdout, stderr) => {
+    execFile(rclone(), args, { timeout }, (e, stdout, stderr) => {
       if (e) {
         const msg = (stderr || e.message || '').trim().split('\n').filter(Boolean).pop() || 'Error desconocido';
         return mal(new Error(e.code === 'ENOENT' ? 'rclone no está instalado' : msg));

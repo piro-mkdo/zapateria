@@ -10,12 +10,24 @@ DATOS="$HOME/zapateria-datos"
 
 echo "===== Zapatería: conectar Google Drive ====="
 
-# 1) rclone
+# 1) rclone: se baja directo de rclone.org a ~/.local/bin (no usa apt ni pide contraseña)
+BIN="$HOME/.local/bin"
+mkdir -p "$BIN"
+export PATH="$BIN:$PATH"
 if ! command -v rclone >/dev/null; then
-  echo "Instalando rclone (te pedirá la contraseña de la laptop)…"
-  # Si Linux Mint está buscando actualizaciones, espera hasta 10 min a que termine
-  ESPERA="-o DPkg::Lock::Timeout=600"
-  sudo apt-get $ESPERA install -y -qq rclone || { sudo apt-get $ESPERA update -qq; sudo apt-get $ESPERA install -y -qq rclone; }
+  echo "Descargando rclone…"
+  TMP=$(mktemp -d)
+  curl -fsSL -o "$TMP/rclone.zip" https://downloads.rclone.org/rclone-current-linux-amd64.zip
+  python3 - "$TMP" <<'EOF'
+import sys, zipfile, os
+d = sys.argv[1]
+with zipfile.ZipFile(os.path.join(d, 'rclone.zip')) as z:
+    for n in z.namelist():
+        if n.endswith('/rclone'):
+            open(os.path.join(d, 'rclone'), 'wb').write(z.read(n))
+EOF
+  install -m 755 "$TMP/rclone" "$BIN/rclone"
+  rm -rf "$TMP"
 fi
 echo "$(rclone version | head -1)"
 
