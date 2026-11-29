@@ -1216,7 +1216,13 @@ rutas.respaldos = async () => {
     <div class="panel">${r.archivos.length ? `<table><thead><tr><th>Archivo</th><th>Fecha</th><th class="num">Tamaño</th><th></th></tr></thead><tbody>
       ${r.archivos.map((a) => `<tr><td>${esc(a.archivo)}</td><td>${new Date(a.fecha).toLocaleString('es-MX')}</td><td class="num">${(a.tamano / 1024).toFixed(0)} KB</td>
         <td class="num"><a class="btn chico" href="/api/respaldos/${encodeURIComponent(a.archivo)}">Descargar</a></td></tr>`).join('')}
-    </tbody></table>` : '<div class="vacio">Todavía no hay respaldos.</div>'}</div>`;
+    </tbody></table>` : '<div class="vacio">Todavía no hay respaldos.</div>'}</div>
+    <div class="panel" style="border-color:var(--rojo)">
+      <div class="entre"><div><b class="rojo">⚠️ Poner el sistema en cero</b>
+        <div class="chico suave">Borra ventas, fiados, abonos, gastos y cortes de caja. Conserva los modelos, tallas y precios, pero deja todas las existencias en 0. Úsalo solo para arrancar de verdad después de las pruebas.</div></div>
+        <button class="peligro" id="cero">Poner en cero…</button></div>
+    </div>`;
+  $('#cero').onclick = ponerEnCero;
   $('#ahora').onclick = async () => { try { await POST('/api/respaldos'); aviso('Respaldo creado'); rutas.respaldos(); } catch (e) { err(e); } };
   $('#subir-drive')?.addEventListener('click', async (e) => {
     const b = e.currentTarget; b.disabled = true; b.textContent = 'Subiendo…';
@@ -1224,6 +1230,41 @@ rutas.respaldos = async () => {
     rutas.respaldos();
   });
 };
+
+async function ponerEnCero() {
+  let c;
+  try { c = await GET('/api/sistema/conteo'); } catch (e) { return err(e); }
+  const fila = (txt) => `<li>${txt}</li>`;
+  const caja = abrirModal(`
+    <h2 class="rojo">⚠️ Poner el sistema en cero</h2>
+    <p><b>Se va a borrar:</b></p>
+    <ul>
+      ${fila(`${c.ventas} ventas (contado y fiado)`)}
+      ${fila(`${c.abonos} abonos`)}
+      ${fila(`${c.gastos} gastos`)}
+      ${fila(`${c.cajas} días de caja y cortes`)}
+      ${fila('El historial de entradas y ajustes de inventario')}
+    </ul>
+    <p><b>Se conserva:</b> ${c.modelos} modelos y ${c.tallas} tallas con sus precios. Las existencias (${c.piezas} piezas) quedan en <b>0</b>. Los usuarios y sus NIP no cambian.</p>
+    <label style="flex-direction:row;align-items:center;gap:6px;color:var(--texto);font-size:15px">
+      <input type="checkbox" id="cero-cli" checked> También borrar los ${c.clientes} clientes</label>
+    <p class="chico suave">Antes de borrar se guarda un respaldo por si hay que regresar.</p>
+    <label>Para confirmar escribe <b>BORRAR</b><input id="cero-conf" autocomplete="off"></label>
+    <div class="fila fin" style="margin-top:12px"><button data-no>Cancelar</button><button class="prim" id="cero-si" disabled>Poner en cero</button></div>`);
+  const conf = $('#cero-conf', caja), si = $('#cero-si', caja);
+  conf.oninput = () => { si.disabled = conf.value.trim().toUpperCase() !== 'BORRAR'; };
+  caja.querySelector('[data-no]').onclick = cerrarModal;
+  si.onclick = async () => {
+    si.disabled = true; si.textContent = 'Respaldando y borrando…';
+    try {
+      const r = await POST('/api/sistema/poner-en-cero', { confirmacion: conf.value, clientes: $('#cero-cli', caja).checked });
+      cerrarModal();
+      vaciarCarrito();
+      aviso(`Sistema en cero. Respaldo previo: ${r.respaldo}${r.drive_ok === false ? ' (no se pudo subir a Drive)' : ''}`);
+      location.hash = '#/';
+    } catch (e) { si.disabled = false; si.textContent = 'Poner en cero'; err(e); }
+  };
+}
 
 // =====================================================================
 // APERTURA Y CIERRE DE CAJA

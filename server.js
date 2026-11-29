@@ -101,7 +101,7 @@ const APOYO_PUEDE = [
   ['POST', /^\/api\/variantes\/\d+\/movimiento$/],   // solo entradas (se revisa abajo)
   ['POST', /^\/api\/sesion\/nip$/],
 ];
-const APOYO_NO_VE = [/^\/api\/reportes/, /^\/api\/respaldos/, /^\/api\/usuarios/];
+const APOYO_NO_VE = [/^\/api\/reportes/, /^\/api\/respaldos/, /^\/api\/usuarios/, /^\/api\/sistema/];
 
 app.use('/api', (req, res, next) => {
   setUsuario(null);
@@ -859,6 +859,56 @@ app.post('/api/respaldos', async (req, res) => {
     res.json({ archivo: path.basename(destino) });
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+// =====================================================================
+// PONER EN CERO (para arrancar de verdad después de las pruebas)
+// =====================================================================
+// Borra ventas, fiados, abonos, gastos, cajas e historial de inventario.
+// Conserva modelos, tallas y precios, pero deja todas las existencias en 0.
+// Los clientes se borran solo si se pide. Usuarios y NIPs no se tocan.
+// Antes de borrar hace un respaldo (y lo sube a Drive si está conectado).
+app.get('/api/sistema/conteo', h(() => {
+  const n = (t, w = '') => db.prepare(`SELECT COUNT(*) AS n FROM ${t} ${w}`).get().n;
+  return {
+    ventas: n('ventas'), abonos: n('abonos'), gastos: n('gastos'), cajas: n('cajas'),
+    clientes: n('clientes'), modelos: n('productos'), tallas: n('variantes'),
+    piezas: db.prepare('SELECT COALESCE(SUM(existencia),0) AS n FROM variantes').get().n,
+  };
+}));
+
+app.post('/api/sistema/poner-en-cero', async (req, res) => {
+  try {
+    if (txt(req.body.confirmacion).toUpperCase() !== 'BORRAR') {
+      return res.status(400).json({ error: 'Escribe BORRAR para confirmar' });
+    }
+    const conClientes = !!req.body.clientes;
+    const hora = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+    const respaldo = await respaldar('antes-de-poner-en-cero-' + hora);
+    let drive_ok = null;
+    if (await drive.configurado()) {
+      const est = await drive.subir(respaldo).catch((e) => ({ error: e.message }));
+      drive_ok = !est.error;
+    }
+    setUsuario(req.usuario);
+    db.transaction(() => {
+      db.exec(`
+        DELETE FROM venta_items;
+        DELETE FROM ventas;
+        DELETE FROM abonos;
+        DELETE FROM gastos;
+        DELETE FROM cajas;
+        DELETE FROM movimientos_inv;
+        UPDATE variantes SET existencia = 0;
+      `);
+      if (conClientes) db.exec('DELETE FROM clientes;');
+    })();
+    console.log(`Sistema puesto en cero por ${req.usuario.nombre}${conClientes ? ' (con clientes)' : ''}. Respaldo previo: ${respaldo}`);
+    res.json({ respaldo: path.basename(respaldo), drive_ok, clientes: conClientes });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: 'No se pudo poner en cero: ' + e.message });
   }
 });
 
