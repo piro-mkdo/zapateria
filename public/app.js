@@ -386,24 +386,11 @@ async function copiarTexto(t) {
   }
   aviso('Copiado. Pégalo en WhatsApp con Ctrl + V');
 }
-function telWhats(tel) {
-  const d = String(tel || '').replace(/\D/g, '');
-  if (d.length === 10) return '52' + d;
-  if (d.length === 12 && d.startsWith('52')) return d;
-  if (d.length === 13 && d.startsWith('521')) return '52' + d.slice(3);
-  return null;
-}
-function abrirWhats(tel, t) {
-  const n = telWhats(tel);
-  if (!n) return aviso('El teléfono del cliente no es válido (deben ser 10 números)', true);
-  window.open(`https://wa.me/${n}?text=${encodeURIComponent(t)}`, '_blank');
-}
 function botonesWhats(tel) {
-  return `<button data-copiar-wa>📋 Copiar para WhatsApp</button>${telWhats(tel) ? '<button data-enviar-wa class="verde">💬 Enviar por WhatsApp</button>' : ''}`;
+  return '<button data-copiar-wa>📋 Copiar para WhatsApp</button>';
 }
 function conectarWhats(caja, tel, texto) {
   caja.querySelector('[data-copiar-wa]')?.addEventListener('click', () => copiarTexto(texto()));
-  caja.querySelector('[data-enviar-wa]')?.addEventListener('click', () => abrirWhats(tel, texto()));
 }
 function textoNota(v) {
   const L = [];
@@ -431,7 +418,7 @@ function textoNota(v) {
 
 function htmlNota(v) {
   return `<div class="nota">
-    <div style="text-align:center"><b style="font-size:16px">${NEGOCIO.toUpperCase()}</b><br>Nota #${v.id}<br>${fFecha(v.fecha)}</div><hr>
+    <div style="text-align:center"><img src="/logo.png" alt="${NEGOCIO}" class="nota-logo"><br>Nota #${v.id}<br>${fFecha(v.fecha)}</div><hr>
     ${v.cliente ? `Cliente: ${esc(v.cliente)}<br>` : ''}${v.usuario ? `Atendió: ${esc(v.usuario)}<br>` : ''}
     <table>${v.items.map((i) => `<tr><td>${i.cantidad} ${esc(i.descripcion)}${i.talla ? ' talla ' + esc(i.talla) : ''}</td><td style="text-align:right">${$m(i.importe)}</td></tr>`).join('')}</table><hr>
     ${v.descuento > 0 ? `Subtotal: ${$m(v.subtotal)}<br>Descuento: -${$m(v.descuento)}<br>` : ''}
@@ -548,7 +535,7 @@ function mostrarAbono(c, m, recien = false) {
   const caja = abrirModal(`
     ${recien ? `<h2 class="verde-t">✔ Abono registrado</h2>` : `<h2>Abono #${m.id}</h2>`}
     <div class="nota">
-      <div style="text-align:center"><b style="font-size:16px">${NEGOCIO.toUpperCase()}</b><br>Comprobante de abono #${m.id}<br>${fFecha(m.fecha)}</div><hr>
+      <div style="text-align:center"><img src="/logo.png" alt="${NEGOCIO}" class="nota-logo"><br>Comprobante de abono #${m.id}<br>${fFecha(m.fecha)}</div><hr>
       Cliente: ${esc(c.nombre)}<br>${m.usuario ? `Atendió: ${esc(m.usuario)}<br>` : ''}<hr>
       <table>
         <tr><td>Saldo anterior</td><td style="text-align:right">${$m(antes)}</td></tr>
@@ -1194,7 +1181,7 @@ async function pantallaEntrar() {
   let usuarios = [];
   try { usuarios = await GET('/api/sesion/usuarios'); } catch (e) { pant.innerHTML = `<div class="entrar-caja"><p class="rojo">${esc(e.message)}</p></div>`; return; }
   const elegir = () => {
-    pant.innerHTML = `<div class="entrar-caja"><div class="marca-grande">👞 ${NEGOCIO}</div><p class="suave">¿Quién va a atender?</p>
+    pant.innerHTML = `<div class="entrar-caja"><img src="/logo.png" alt="${NEGOCIO}" class="logo-entrar"><p class="suave">¿Quién va a atender?</p>
       <div class="entrar-usuarios">${usuarios.map((u) => `<button data-u="${u.id}">${u.rol === 'encargado' ? '👤' : '🙋'} ${esc(u.nombre)}</button>`).join('')}</div></div>`;
     $$('[data-u]', pant).forEach((b) => b.onclick = () => pedirNip(usuarios.find((u) => String(u.id) === b.dataset.u)));
   };

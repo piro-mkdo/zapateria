@@ -22,7 +22,8 @@ body {
   width: 220px; flex-shrink: 0; background: #2b2520; color: #f4efe8;
   display: flex; flex-direction: column; height: 100vh; position: sticky; top: 0;
 }
-.menu .marca { font-size: 20px; font-weight: 700; padding: 20px 18px; }
+.menu .marca { padding: 16px 18px 10px; text-align: center; }
+.menu .marca img { width: 150px; height: 150px; display: block; margin: 0 auto; }
 .menu nav { display: flex; flex-direction: column; gap: 2px; padding: 0 8px; }
 .menu a { color: #e8dfd4; text-decoration: none; padding: 10px 12px; border-radius: 8px; }
 .menu a:hover { background: #3d342d; }
@@ -164,3 +165,6 @@ body.apoyo .solo-enc { display: none !important; }
 .menu .usuario + .reloj { margin-top: 0; }
 .caja-estado { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; }
 .aviso-caja { border-color: #e0b44a; background: #fff8e6; }
+
+.nota-logo { width: 110px; height: 110px; margin-bottom: 4px; }
+.logo-entrar { width: 220px; height: 220px; display: block; margin: 0 auto 10px; }
