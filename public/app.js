@@ -390,9 +390,9 @@ async function copiarTexto(t) {
 function botonesWhats() {
   return '<button data-img-wa class="verde">🖼️ Copiar imagen para WhatsApp</button><button data-copiar-wa>📋 Copiar texto</button>';
 }
-function conectarWhats(caja, tel, texto) {
+function conectarWhats(caja, tel, texto, imagen = null) {
   caja.querySelector('[data-copiar-wa]')?.addEventListener('click', () => copiarTexto(texto()));
-  caja.querySelector('[data-img-wa]')?.addEventListener('click', () => copiarImagen(texto()));
+  caja.querySelector('[data-img-wa]')?.addEventListener('click', () => imagen ? imagen() : copiarImagen(texto()));
 }
 
 // Dibuja el comprobante (logo + texto) en una imagen PNG
@@ -438,14 +438,93 @@ async function imagenComprobante(texto) {
   }
   return new Promise((ok) => cv.toBlob(ok, 'image/png'));
 }
-async function copiarImagen(texto) {
+// Dibuja el estado de cuenta del cliente como tabla (logo + movimientos + saldo)
+const MAX_MOVS_IMG = 15;
+async function imagenEstadoCuenta(c) {
+  const logo = await cargarLogo();
+  const W = 900, M = 36, LOGO = 170;
+  const F = (px, neg) => `${neg ? 'bold ' : ''}${px}px "Ubuntu", "DejaVu Sans", Arial, sans-serif`;
+  const g0 = document.createElement('canvas').getContext('2d');
+  // Columnas: fecha | concepto | cargo | abono | saldo
+  const X = { fecha: M, concepto: M + 168, cargo: W - M - 250, abono: W - M - 125, saldo: W - M };
+  const anchoConcepto = X.cargo - 120 - X.concepto;
+  const partir = (t, px) => {
+    g0.font = F(px); const out = []; let l = '';
+    for (const w of String(t).split(' ')) {
+      const p = l ? l + ' ' + w : w;
+      if (g0.measureText(p).width > anchoConcepto && l) { out.push(l); l = w; } else l = p;
+    }
+    out.push(l); return out;
+  };
+  const movs = c.movimientos.filter((m) => !m.cancelado);      // del más nuevo al más viejo
+  const vis = movs.slice(0, MAX_MOVS_IMG);
+  const filas = vis.map((m) => {
+    if (m.clase === 'cargo') {
+      const desc = m.tipo === 'adeudo' ? m.notas || 'Saldo anterior'
+        : `Compra #${m.id}: ` + m.items.map((i) => i.descripcion + (i.talla ? ' talla ' + i.talla : '') + (i.cantidad > 1 ? ' x' + i.cantidad : '')).join(', ');
+      return { fecha: fFecha(m.fecha, false), lineas: partir(desc, 22),
+        sub: m.pago_inicial > 0 ? `Total ${$m(m.total)} − enganche ${$m(m.pago_inicial)}` : '',
+        cargo: $m(m.total - m.pago_inicial), abono: '', saldo: $m(m.saldo) };
+    }
+    return { fecha: fFecha(m.fecha, false), lineas: partir(`Abono (${METODOS[m.metodo]})`, 22), sub: '', cargo: '', abono: $m(m.monto), saldo: $m(m.saldo) };
+  });
+  if (movs.length > vis.length) {
+    const u = vis[vis.length - 1];
+    const ant = u.clase === 'cargo' ? u.saldo - (u.total - u.pago_inicial) : u.saldo + u.monto;
+    filas.push({ fecha: '', lineas: ['Saldo anterior'], sub: '', cargo: '', abono: '', saldo: $m(ant), gris: true });
+  }
+  filas.forEach((f) => { f.alto = 18 + f.lineas.length * 30 + (f.sub ? 26 : 0); });
+  const ENC = M + LOGO + 95, CAB = 44;
+  const H = ENC + CAB + filas.reduce((s, f) => s + f.alto, 0) + (filas.length ? 0 : 60) + 110;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  g.drawImage(logo, M, M, LOGO, LOGO);
+  // Encabezado a la derecha del logo
+  g.textAlign = 'right'; g.fillStyle = '#222';
+  g.font = F(30, true); g.fillText('Estado de cuenta', W - M, M + 40);
+  g.font = F(22); g.fillStyle = '#666'; g.fillText(fFecha(`${isoDia()} 00:00`, false), W - M, M + 74);
+  g.fillStyle = '#666'; g.font = F(22); g.fillText(c.saldo < 0 ? 'Saldo a favor' : 'Saldo pendiente', W - M, M + 124);
+  g.fillStyle = c.saldo > 0 ? '#b03a2e' : '#2e7d32'; g.font = F(44, true); g.fillText($m(Math.abs(c.saldo)), W - M, M + 172);
+  g.textAlign = 'left'; g.fillStyle = '#222'; g.font = F(32, true);
+  g.fillText(c.nombre, M, M + LOGO + 60);
+  // Cabecera de la tabla
+  let y = ENC;
+  g.font = F(18, true); g.fillStyle = '#444';
+  g.fillText('FECHA', X.fecha, y + 28); g.fillText('CONCEPTO', X.concepto, y + 28);
+  g.textAlign = 'right'; g.fillText('CARGO', X.cargo, y + 28); g.fillText('ABONO', X.abono, y + 28); g.fillText('SALDO', X.saldo, y + 28);
+  y += CAB;
+  const raya = (yy, color = '#ddd5c8', ancho = 2) => { g.strokeStyle = color; g.lineWidth = ancho; g.beginPath(); g.moveTo(M, yy); g.lineTo(W - M, yy); g.stroke(); };
+  raya(y);
+  if (!filas.length) { g.textAlign = 'left'; g.font = F(22); g.fillStyle = '#666'; g.fillText('Sin movimientos.', X.concepto, y + 40); y += 60; }
+  for (const f of filas) {
+    const base = y + 38;
+    g.textAlign = 'left'; g.font = F(22); g.fillStyle = f.gris ? '#777' : '#222';
+    g.fillText(f.fecha, X.fecha, base);
+    f.lineas.forEach((l, i) => g.fillText(l, X.concepto, base + i * 30));
+    if (f.sub) { g.font = F(18); g.fillStyle = '#666'; g.fillText(f.sub, X.concepto, base + f.lineas.length * 30 - 4); }
+    g.textAlign = 'right'; g.font = F(22);
+    g.fillStyle = '#222'; g.fillText(f.cargo, X.cargo, base);
+    g.fillStyle = '#2e7d32'; g.fillText(f.abono, X.abono, base);
+    g.fillStyle = f.gris ? '#777' : '#222'; g.fillText(f.saldo, X.saldo, base);
+    y += f.alto; raya(y, '#eee8de', 1.5);
+  }
+  // Pie
+  raya(y + 6, '#ddd5c8');
+  g.textAlign = 'right'; g.font = F(26, true); g.fillStyle = c.saldo > 0 ? '#b03a2e' : '#2e7d32';
+  g.fillText(c.saldo > 0 ? `Saldo pendiente: ${$m(c.saldo)}` : c.saldo < 0 ? `Saldo a su favor: ${$m(-c.saldo)}` : 'Cuenta liquidada ✔', W - M, y + 50);
+  g.textAlign = 'center'; g.font = F(20); g.fillStyle = '#666';
+  g.fillText(`¡Gracias por su preferencia! · ${NEGOCIO}`, W / 2, y + 92);
+  return new Promise((ok) => cv.toBlob(ok, 'image/png'));
+}
+async function copiarImagen(texto, hacer = () => imagenComprobante(texto), archivo = 'comprobante.png') {
   try {
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': imagenComprobante(texto) })]);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': hacer() })]);
     aviso('Imagen copiada. Pégala en WhatsApp con Ctrl + V');
   } catch (e) {
     // Si el navegador no deja copiar imágenes, se descarga el archivo
-    const blob = await imagenComprobante(texto);
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'comprobante.png'; a.click();
+    const blob = await hacer();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = archivo; a.click();
     aviso('No se pudo copiar; se descargó la imagen para que la adjuntes');
   }
 }
@@ -652,8 +731,9 @@ rutas.cliente = async (id) => {
   const c = await GET('/api/clientes/' + id);
   app.innerHTML = `
     <div class="entre no-imprimir"><a href="#/clientes" class="chico">← Clientes</a></div>
+    <div class="solo-imprimir" style="text-align:center;margin-bottom:10px"><img src="/logo.png" alt="${NEGOCIO}" style="width:120px;height:120px"><div style="font-weight:700;font-size:20px">Estado de cuenta · ${fFecha(`${isoDia()} 00:00`, false)}</div></div>
     <div class="entre"><div><h1 style="margin-bottom:4px">${esc(c.nombre)}</h1>
-      <div class="suave">${c.telefono ? '📞 ' + esc(c.telefono) : ''} ${c.notas ? ' · ' + esc(c.notas) : ''}</div></div>
+      <div class="suave">${c.telefono ? '📞 ' + esc(c.telefono) : ''} <span class="no-imprimir">${c.notas ? ' · ' + esc(c.notas) : ''}</span></div></div>
       <div style="text-align:right"><div class="suave chico">${c.saldo < 0 ? 'Saldo a favor' : 'Debe'}</div><div class="total-grande ${c.saldo > 0 ? 'rojo' : 'verde-t'}">${$m(Math.abs(c.saldo))}</div></div>
     </div>
     <div class="fila no-imprimir" style="margin:14px 0">
@@ -713,7 +793,7 @@ rutas.cliente = async (id) => {
     L.push(c.saldo > 0 ? `*Saldo pendiente: ${$m(c.saldo)}*` : c.saldo < 0 ? `*Saldo a tu favor: ${$m(-c.saldo)}*` : '*Tu cuenta está liquidada* ✅');
     L.push('', '¡Gracias por tu preferencia!');
     return L.join('\n');
-  });
+  }, () => copiarImagen('', () => imagenEstadoCuenta(c), `estado-cuenta-${c.nombre.replace(/[^\w]+/g, '-')}.png`));
   $('#baja')?.addEventListener('click', async () => {
     if (!(await confirmar(`${esc(c.nombre)} ya no aparecerá en la lista de clientes.`, 'Dar de baja'))) return;
     try { await POST(`/api/clientes/${c.id}/baja`); location.hash = '#/clientes'; } catch (e) { err(e); }
