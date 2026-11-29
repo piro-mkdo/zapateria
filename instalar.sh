@@ -36,10 +36,27 @@ cd "$DIR"
 npm install --omit=dev --no-audit --no-fund --loglevel=error
 
 # 3) Respaldo antes de actualizar (si ya hay datos)
+# Se hace con SQLite (no con cp): la base trabaja en modo WAL y una copia
+# simple del archivo sale sin los cambios recientes.
 DATOS="$HOME/zapateria-datos"
+RESP="$DATOS/respaldos"
 if [ -f "$DATOS/zapateria.db" ]; then
-  mkdir -p "$DATOS/respaldos"
-  cp "$DATOS/zapateria.db" "$DATOS/respaldos/zapateria-$(date +%F-%H%M)-antes-de-actualizar.db"
+  mkdir -p "$RESP"
+  # Borrar los respaldos "antes de actualizar" vacíos que dejaban versiones anteriores
+  find "$RESP" -maxdepth 1 -name 'zapateria-*-antes-de-actualizar.db' -size -5k -delete
+  DESTINO="$RESP/zapateria-$(date +%F-%H%M%S)-antes-de-actualizar.db"
+  if node -e '
+    const Database = require("better-sqlite3");
+    new Database(process.argv[1], { readonly: true }).backup(process.argv[2])
+      .then(() => process.exit(0)).catch((e) => { console.error(e.message); process.exit(1); });
+  ' "$DATOS/zapateria.db" "$DESTINO"; then
+    echo "Respaldo previo: $(basename "$DESTINO")"
+  else
+    echo "!!!!! No se pudo hacer el respaldo previo; no se reinicia el sistema."
+    exit 1
+  fi
+  # Conservar solo los 5 respaldos "antes de actualizar" más recientes
+  ls -1 "$RESP"/zapateria-*-antes-de-actualizar.db 2>/dev/null | sort | head -n -5 | xargs -r rm -f
 fi
 
 # 4) Servicio que arranca solo al iniciar sesión

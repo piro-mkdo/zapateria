@@ -27,7 +27,7 @@ El mismo comando sirve para instalar la primera vez y para actualizar.
 
 ## Datos
 - Base de datos: `~/zapateria-datos/zapateria.db` (fuera del código; las actualizaciones no la tocan).
-- Respaldos: `~/zapateria-datos/respaldos/`. Se guarda uno automático cada día, más uno antes de cada actualización, y se conservan los últimos 60.
+- Respaldos: `~/zapateria-datos/respaldos/`. Se guarda uno automático cada día y se conservan los últimos 60. Además, el instalador guarda uno antes de cada actualización y conserva solo los 5 más recientes.
 
 ## Poner el sistema en cero
 **Respaldos → Poner en cero…** (solo encargados). Borra ventas, fiados, abonos, gastos, cortes de caja y el historial de inventario; conserva modelos, tallas y precios pero deja las existencias en 0. Opcionalmente borra también los clientes. Usuarios y NIP no cambian. Antes de borrar guarda un respaldo `zapateria-FECHA-antes-de-poner-en-cero-HHMMSS.db` (y lo sube a Drive si está conectado). Hay que escribir BORRAR para confirmar.
