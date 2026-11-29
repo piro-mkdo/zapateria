@@ -366,6 +366,7 @@ async function cobrar() {
     const venta = await POST('/api/ventas', {
       tipo: carrito.tipo, cliente_id: carrito.cliente?.id || null, metodo: carrito.metodo,
       descuento: carrito.descuento || 0, pago_inicial: carrito.pago_inicial || 0, notas: carrito.notas,
+      recibido: !credito && carrito.metodo === 'efectivo' && carrito.recibe !== '' ? Number(carrito.recibe) : null,
       items: carrito.items.map((i) => ({ variante_id: i.variante_id, descripcion: i.descripcion, talla: i.talla, cantidad: i.cantidad, precio: i.precio })),
     });
     const cambio = !credito && carrito.recibe !== '' ? r2(Number(carrito.recibe) - total) : null;
@@ -460,6 +461,7 @@ function textoNota(v) {
   L.push(`*TOTAL: ${$m(v.total)}*`);
   if (v.tipo === 'contado') {
     L.push(`Pagado (${METODOS[v.metodo]})`);
+    if (v.recibido != null) L.push(`Recibido: ${$m(v.recibido)}`, `Cambio: ${$m(r2(v.recibido - v.total))}`);
     if (v.cliente_id && v.saldo_anterior > 0) L.push('', `Saldo pendiente de su cuenta: *${$m(v.saldo_anterior)}*`);
   } else {
     L.push('', '*Su cuenta:*', `Saldo anterior: ${$m(v.saldo_anterior)}`, `+ Esta compra: ${$m(v.total)}`);
@@ -480,7 +482,7 @@ function htmlNota(v) {
     ${v.descuento > 0 ? `Subtotal: ${$m(v.subtotal)}<br>Descuento: -${$m(v.descuento)}<br>` : ''}
     <b>TOTAL: ${$m(v.total)}</b><br>
     ${v.tipo === 'contado'
-      ? `Pagado (${METODOS[v.metodo]})${v.cliente_id && v.saldo_anterior > 0 ? `<hr>Saldo pendiente de su cuenta: <b>${$m(v.saldo_anterior)}</b>` : ''}`
+      ? `Pagado (${METODOS[v.metodo]})${v.recibido != null ? `<br>Recibido: ${$m(v.recibido)}<br>Cambio: ${$m(r2(v.recibido - v.total))}` : ''}${v.cliente_id && v.saldo_anterior > 0 ? `<hr>Saldo pendiente de su cuenta: <b>${$m(v.saldo_anterior)}</b>` : ''}`
       : `<hr><table>
           <tr><td>Saldo anterior</td><td style="text-align:right">${$m(v.saldo_anterior)}</td></tr>
           <tr><td>+ Esta compra</td><td style="text-align:right">${$m(v.total)}</td></tr>

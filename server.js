@@ -560,11 +560,16 @@ app.post('/api/ventas', h((req) => {
       if (pagoInicial < 0) falla('El enganche no puede ser negativo');
       if (pagoInicial >= total && total > 0) falla('El enganche cubre todo: mejor regístrala de contado');
     }
+    let recibido = null;
+    if (tipo === 'contado' && metodo === 'efectivo' && b.recibido !== null && b.recibido !== undefined && b.recibido !== '') {
+      recibido = r2(b.recibido);
+      if (recibido < total) falla('Lo que recibe es menor al total');
+    }
     const fecha = fechaValida(b.fecha);
     const v = db.prepare(`
-      INSERT INTO ventas (fecha, tipo, cliente_id, subtotal, descuento, total, pago_inicial, metodo, notas)
-      VALUES (COALESCE(?, datetime('now','localtime')), ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(fecha, tipo, clienteId, subtotal, descuento, total, pagoInicial, metodo, txt(b.notas));
+      INSERT INTO ventas (fecha, tipo, cliente_id, subtotal, descuento, total, pago_inicial, metodo, notas, recibido)
+      VALUES (COALESCE(?, datetime('now','localtime')), ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(fecha, tipo, clienteId, subtotal, descuento, total, pagoInicial, metodo, txt(b.notas), recibido);
     const ventaId = v.lastInsertRowid;
     const insItem = db.prepare(`
       INSERT INTO venta_items (venta_id, variante_id, descripcion, talla, cantidad, precio, importe) VALUES (?,?,?,?,?,?,?)

@@ -172,6 +172,10 @@ const migraciones = [
   UPDATE cajas SET abierta = actualizado, abrio = usuario;
   UPDATE cajas SET cerrada = actualizado, cerro = usuario WHERE contado IS NOT NULL;
   `,
+  // v5: efectivo que entregó el cliente (para mostrar el cambio en la nota)
+  `
+  ALTER TABLE ventas ADD COLUMN recibido REAL;
+  `,
 ];
 
 function migrar() {
