@@ -3,6 +3,7 @@ const path = require('path');
 const express = require('express');
 const crypto = require('crypto');
 const { setUsuario, db, DATA_DIR, BACKUP_DIR, respaldar, respaldoDelDia } = require('./db');
+const drive = require('./drive');
 
 const PORT = Number(process.env.PORT) || 3030;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -250,7 +251,10 @@ app.get('/api/inicio', h(() => {
       UNION SELECT fecha FROM cajas WHERE fecha >= date('now','localtime','-7 day') AND fecha < date('now','localtime')
     ) WHERE d NOT IN (SELECT fecha FROM cajas WHERE contado IS NOT NULL) ORDER BY d DESC
   `).all().map((r) => r.d);
-  return { hoy: { ...hoy, abonos: abonosHoy }, cartera, agotados: bajos, piezas, caja, sinCerrar };
+  const ultDrive = drive.diaUltimaSubida();
+  const diasSinDrive = !driveConectado ? null
+    : ultDrive ? Math.round((new Date(hoyLocal() + 'T12:00') - new Date(ultDrive + 'T12:00')) / 864e5) : 999;
+  return { hoy: { ...hoy, abonos: abonosHoy }, cartera, agotados: bajos, piezas, caja, sinCerrar, drive: { conectado: driveConectado, diasSin: diasSinDrive } };
 }));
 
 // =====================================================================
@@ -754,8 +758,14 @@ app.post('/api/corte/caja', h((req) => {
     db.prepare(`UPDATE cajas SET cerrada=CASE WHEN contado IS NULL THEN NULL ELSE datetime('now','localtime') END,
                                  cerro=CASE WHEN contado IS NULL THEN NULL ELSE ? END WHERE fecha=?`).run(quien, fecha);
   }
+  if ('contado' in req.body && contado !== null) respaldoAlCerrar();
   return { fecha, fondo, contado };
 }));
+
+// Al cerrar la caja se rehace el respaldo del día (ya con las ventas) y se sube a Drive
+function respaldoAlCerrar() {
+  respaldar().then((r) => drive.subir(r)).catch((e) => console.error('Error al respaldar al cerrar caja:', e.message));
+}
 
 // =====================================================================
 // REPORTES
@@ -827,6 +837,21 @@ app.get('/api/respaldos', h(() => {
   return { carpeta: BACKUP_DIR, datos: DATA_DIR, archivos };
 }));
 
+app.get('/api/respaldos/drive', async (req, res) => {
+  try { res.json(await drive.estado()); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/respaldos/drive', async (req, res) => {
+  try {
+    if (!(await drive.configurado())) return res.status(400).json({ error: 'Google Drive todavía no está conectado en esta laptop' });
+    const ruta = await respaldar();
+    const est = await drive.subir(ruta);
+    driveConectado = true;
+    if (est.error) return res.status(500).json({ error: 'No se pudo subir: ' + est.error });
+    res.json(await drive.estado());
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.post('/api/respaldos', async (req, res) => {
   try {
     const hora = new Date().toTimeString().slice(0, 5).replace(':', '');
@@ -850,6 +875,23 @@ app.get(/^(?!\/api\/).*/, (req, res) => res.sendFile(path.join(__dirname, 'publi
 
 app.listen(PORT, HOST, () => {
   console.log(`Zapatería Liz lista en http://localhost:${PORT}  (datos en ${DATA_DIR})`);
-  respaldoDelDia();
-  setInterval(respaldoDelDia, 60 * 60 * 1000); // revisa cada hora si ya hay respaldo del día
+  revisarRespaldos();
+  setInterval(revisarRespaldos, 60 * 60 * 1000); // revisa cada hora
 });
+
+// Respaldo del día y, si hay Drive conectado y hoy no se ha subido nada, lo sube
+let driveConectado = false;
+function hoyLocal() {
+  const d = new Date(); const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+async function revisarRespaldos() {
+  try {
+    await respaldoDelDia();
+    driveConectado = await drive.configurado();
+    if (driveConectado && drive.diaUltimaSubida() !== hoyLocal()) {
+      const hoy = path.join(BACKUP_DIR, `zapateria-${hoyLocal()}.db`);
+      if (require('fs').existsSync(hoy)) await drive.subir(hoy);
+    }
+  } catch (e) { console.error('Error al revisar respaldos:', e.message); }
+}

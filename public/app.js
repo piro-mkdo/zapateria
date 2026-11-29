@@ -150,6 +150,7 @@ rutas.inicio = async () => {
       : `<div class="panel caja-estado"><div><b>🔒 Caja cerrada</b>${cj.cerro ? ` por ${esc(cj.cerro)}` : ''} a las ${(cj.cerrada || '').slice(11, 16)}</div><div class="fila"><button class="solo-enc" data-reabrir>🔓 Reabrir caja</button><a class="btn" href="#/corte">Ver corte</a></div></div>`;
   app.innerHTML = `
     <h1>Hola, ${esc(USR?.nombre || '')} 👋</h1>
+    ${d.drive && d.drive.conectado && d.drive.diasSin >= 3 ? `<div class="panel caja-estado aviso-caja solo-enc"><div>☁️ <b>${d.drive.diasSin >= 999 ? 'Todavía no se ha subido ningún respaldo a Google Drive.' : `Hace ${d.drive.diasSin} días que no se sube el respaldo a Google Drive.`}</b> <span class="chico suave">Revisen que la laptop tenga internet.</span></div><a class="btn" href="#/respaldos">Ver respaldos</a></div>` : ''}
     ${d.sinCerrar.map((f) => `<div class="panel caja-estado aviso-caja"><div>⚠️ <b>El ${DIAS[new Date(f + 'T12:00').getDay()]} ${fFecha(f, false)} no se cerró la caja.</b> <span class="chico suave">Capturen lo que contaron ese día.</span></div><a class="btn" href="#/corte/${f}">Ir a ese corte</a></div>`).join('')}
     ${estadoCaja}
     <div class="fila" style="margin-bottom:16px">
@@ -1187,20 +1188,41 @@ rutas.reportes = async () => {
 // =====================================================================
 // RESPALDOS
 // =====================================================================
+function fechaHora(iso) {
+  const d = new Date(iso); const hoy = new Date();
+  const ayer = new Date(); ayer.setDate(hoy.getDate() - 1);
+  const h = d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === hoy.toDateString()) return 'hoy ' + h;
+  if (d.toDateString() === ayer.toDateString()) return 'ayer ' + h;
+  return fFecha(isoDia(d), false) + ' ' + h;
+}
 rutas.respaldos = async () => {
-  const r = await GET('/api/respaldos');
+  const [r, dv] = await Promise.all([GET('/api/respaldos'), GET('/api/respaldos/drive').catch(() => ({ configurado: false }))]);
+  const panelDrive = !dv.configurado
+    ? `<div class="panel caja-estado aviso-caja"><div><b>☁️ Google Drive no está conectado</b><div class="chico suave">Los respaldos solo están en esta laptop. Si se descompone o se pierde, se pierde todo. Pídele a Piro que lo conecte.</div></div></div>`
+    : `<div class="panel caja-estado ${dv.error && (!dv.ok || new Date(dv.intento) > new Date(dv.ok)) ? 'aviso-caja' : ''}"><div>
+        <b>☁️ Google Drive conectado</b> · carpeta <i>${esc(dv.carpeta)}</i>
+        <div>${dv.ok ? `Última subida: <b>${fechaHora(dv.ok)}</b> ✔ <span class="chico suave">(${esc(dv.archivo || '')})</span>` : 'Todavía no se ha subido ningún respaldo.'}</div>
+        ${dv.error && (!dv.ok || new Date(dv.intento) > new Date(dv.ok)) ? `<div class="chico rojo">Último intento falló (${fechaHora(dv.intento)}): ${esc(dv.error)}. Revisen que haya internet.</div>` : ''}
+        <div class="chico suave">Se sube solo cada día y al cerrar la caja.</div>
+      </div><button id="subir-drive">☁️ Subir ahora</button></div>`;
   app.innerHTML = `
     <div class="entre"><h1>Respaldos</h1><button class="prim" id="ahora">💾 Respaldar ahora</button></div>
+    ${panelDrive}
     <div class="panel">
-      <p>El sistema guarda un respaldo automático cada día. Se conservan los últimos 60.</p>
+      <p>El sistema guarda un respaldo automático cada día en esta laptop. Se conservan los últimos 60${dv.configurado ? ', y en Google Drive los de un año' : ''}.</p>
       <p class="chico suave">Carpeta de datos: <code>${esc(r.datos)}</code><br>Carpeta de respaldos: <code>${esc(r.carpeta)}</code></p>
-      <p class="chico">Recomendación: una vez por semana descarga el respaldo más reciente y guárdalo en una USB o en Google Drive.</p>
     </div>
     <div class="panel">${r.archivos.length ? `<table><thead><tr><th>Archivo</th><th>Fecha</th><th class="num">Tamaño</th><th></th></tr></thead><tbody>
       ${r.archivos.map((a) => `<tr><td>${esc(a.archivo)}</td><td>${new Date(a.fecha).toLocaleString('es-MX')}</td><td class="num">${(a.tamano / 1024).toFixed(0)} KB</td>
         <td class="num"><a class="btn chico" href="/api/respaldos/${encodeURIComponent(a.archivo)}">Descargar</a></td></tr>`).join('')}
     </tbody></table>` : '<div class="vacio">Todavía no hay respaldos.</div>'}</div>`;
   $('#ahora').onclick = async () => { try { await POST('/api/respaldos'); aviso('Respaldo creado'); rutas.respaldos(); } catch (e) { err(e); } };
+  $('#subir-drive')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Subiendo…';
+    try { await POST('/api/respaldos/drive'); aviso('Respaldo subido a Google Drive'); } catch (x) { err(x); }
+    rutas.respaldos();
+  });
 };
 
 // =====================================================================
