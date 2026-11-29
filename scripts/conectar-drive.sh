@@ -13,8 +13,9 @@ echo "===== Zapatería: conectar Google Drive ====="
 # 1) rclone
 if ! command -v rclone >/dev/null; then
   echo "Instalando rclone (te pedirá la contraseña de la laptop)…"
-  sudo apt-get update -qq
-  sudo apt-get install -y -qq rclone
+  # Si Linux Mint está buscando actualizaciones, espera hasta 10 min a que termine
+  ESPERA="-o DPkg::Lock::Timeout=600"
+  sudo apt-get $ESPERA install -y -qq rclone || { sudo apt-get $ESPERA update -qq; sudo apt-get $ESPERA install -y -qq rclone; }
 fi
 echo "$(rclone version | head -1)"
 
