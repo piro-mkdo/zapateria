@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Conecta la cuenta de Google Drive de la zapatería para subir los respaldos.
-# Se corre UNA sola vez en la laptop (en la Terminal):
+# Se corre en la laptop (en la Terminal). Si ya estaba conectada con la credencial
+# compartida de rclone, la reemplaza por la credencial propia (client_id).
 #   curl -fsSL https://raw.githubusercontent.com/piro-mkdo/zapateria/main/scripts/conectar-drive.sh | bash
 set -euo pipefail
 
@@ -31,16 +32,41 @@ EOF
 fi
 echo "$(rclone version | head -1)"
 
-# 2) Autorizar la cuenta de Google (abre el navegador)
+# 2) Autorizar la cuenta de Google con la credencial propia de la zapatería
+#    (client_id de Google Cloud, proyecto "Respaldos Zapateria").
+TIENE_CLIENTE=""
 if rclone listremotes | grep -qx "$REMOTO:"; then
-  echo "La cuenta de Google ya estaba conectada."
+  TIENE_CLIENTE=$(rclone config dump 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin).get('$REMOTO',{}).get('client_id',''))" || true)
+fi
+
+if [ -n "$TIENE_CLIENTE" ]; then
+  echo "La cuenta de Google ya estaba conectada con la credencial propia."
 else
+  echo
+  echo ">>> Copia los datos del cliente de Google Cloud (Clientes > rclone zapateria)."
+  read -r -p "ID de cliente: " CID < /dev/tty
+  read -r -s -p "Secreto del cliente (no se ve al pegarlo): " CSECRET < /dev/tty
+  echo
+  if [ -z "$CID" ] || [ -z "$CSECRET" ]; then
+    echo "ERROR: falta el ID o el secreto. No se cambió nada."; exit 1
+  fi
+  case "$CID" in *.apps.googleusercontent.com) ;; *)
+    echo "ERROR: el ID de cliente debe terminar en .apps.googleusercontent.com. No se cambió nada."; exit 1;;
+  esac
+  # Si ya había una conexión con la credencial compartida de rclone, se reemplaza.
+  if rclone listremotes | grep -qx "$REMOTO:"; then
+    echo "Quitando la conexión anterior (credencial compartida de rclone)…"
+    rclone config delete "$REMOTO"
+  fi
   echo
   echo ">>> Se va a abrir el navegador."
   echo ">>> Entra con la cuenta de Gmail de la ZAPATERÍA (no con la tuya) y dale 'Permitir'."
   echo ">>> Cuando el navegador diga 'Success', regresa a esta ventana."
   echo
-  rclone config create "$REMOTO" drive scope=drive.file
+  # La salida normal trae el token: se oculta para que no quede en pantalla.
+  rclone config create "$REMOTO" drive scope=drive.file client_id="$CID" client_secret="$CSECRET" > /dev/null
+  unset CSECRET
+  echo "Cuenta de Google conectada."
 fi
 
 # 3) Probar: crear carpeta y subir el respaldo más reciente
