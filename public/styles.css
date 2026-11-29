@@ -22,13 +22,17 @@ body {
   width: 220px; flex-shrink: 0; background: #2b2520; color: #f4efe8;
   display: flex; flex-direction: column; height: 100vh; position: sticky; top: 0;
 }
+/* Logo y opciones se desplazan si no caben; el usuario y la hora quedan siempre fijos abajo */
+.menu .menu-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #5a4d42 transparent; }
+.menu .usuario, .menu .reloj { flex-shrink: 0; }
+
 .menu .marca { padding: 16px 18px 10px; text-align: center; }
 .menu .marca img { width: 150px; height: 150px; display: block; margin: 0 auto; }
 .menu nav { display: flex; flex-direction: column; gap: 2px; padding: 0 8px; }
 .menu a { color: #e8dfd4; text-decoration: none; padding: 10px 12px; border-radius: 8px; }
 .menu a:hover { background: #3d342d; }
 .menu a.activo { background: var(--primario); color: #fff; }
-.menu .reloj { margin-top: auto; padding: 16px 18px; font-size: 13px; color: #b9ad9f; }
+.menu .reloj { padding: 12px 18px; font-size: 13px; color: #b9ad9f; }
 
 main { flex: 1; padding: 24px 28px 60px; min-width: 0; }
 h1 { margin: 0 0 18px; font-size: 24px; }
@@ -173,7 +177,6 @@ body.apoyo .solo-enc { display: none !important; }
 .entrar-usuarios button { font-size: 20px; padding: 10px 20px; display: flex; align-items: center; gap: 16px; text-align: left; }
 .form-nip { display: grid; gap: 12px; margin-top: 10px; }
 .form-nip input { font-size: 30px; text-align: center; letter-spacing: 12px; padding: 10px; }
-.menu .usuario { margin-top: auto; }
 .menu .usuario + .reloj { margin-top: 0; }
 .caja-estado { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; }
 .aviso-caja { border-color: #e0b44a; background: #fff8e6; }
@@ -196,3 +199,13 @@ table.edo tr.cancelado td { background: transparent; }
 
 /* Botón de pánico: puntito discreto junto a la hora cuando el aviso salió */
 .reloj.panico-ok::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #3fa45f; margin-left: 6px; vertical-align: middle; }
+
+/* Ventanas bajas: logo y renglones más chicos (va al final para ganarle a las reglas de arriba) */
+@media (max-height: 820px) {
+  .menu .marca { padding: 10px 18px 6px; }
+  .menu .marca img { width: 100px; height: 100px; }
+  .menu a { padding: 7px 12px; }
+  .menu .reloj { padding: 8px 18px 10px; }
+  .usuario .usr-fila { margin-bottom: 6px; }
+  .usuario .usr-foto { width: 44px; height: 44px; }
+}

@@ -1667,7 +1667,7 @@ const fotoUsuario = (u, clase, emoji = '👤') =>
 function aplicarUsuario() {
   document.body.classList.toggle('apoyo', !!USR && !USR.encargado);
   $('#usuario').innerHTML = USR ? `<div class="usr-fila">${fotoUsuario(USR, 'usr-foto')}<div class="usr-nombre">${esc(USR.nombre)}</div></div>
-    <button class="chico" id="cambiarUsr">Cambiar usuario</button> <button class="chico" id="miNip" title="Cambiar mi NIP">🔑</button>` : '';
+    <button class="chico" id="cambiarUsr" title="Salir y cambiar de usuario">🚪 Salir</button> <button class="chico" id="miNip" title="Cambiar mi NIP">🔑</button>` : '';
   if (!USR) return;
   $('#cambiarUsr').onclick = async () => { try { await POST('/api/sesion/salir'); } catch {} USR = null; pantallaEntrar(); };
   $('#miNip').onclick = () => {
