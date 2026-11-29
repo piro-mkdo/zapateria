@@ -386,11 +386,67 @@ async function copiarTexto(t) {
   }
   aviso('Copiado. Pégalo en WhatsApp con Ctrl + V');
 }
-function botonesWhats(tel) {
-  return '<button data-copiar-wa>📋 Copiar para WhatsApp</button>';
+function botonesWhats() {
+  return '<button data-img-wa class="verde">🖼️ Copiar imagen para WhatsApp</button><button data-copiar-wa>📋 Copiar texto</button>';
 }
 function conectarWhats(caja, tel, texto) {
   caja.querySelector('[data-copiar-wa]')?.addEventListener('click', () => copiarTexto(texto()));
+  caja.querySelector('[data-img-wa]')?.addEventListener('click', () => copiarImagen(texto()));
+}
+
+// Dibuja el comprobante (logo + texto) en una imagen PNG
+let logoImg = null;
+function cargarLogo() {
+  if (logoImg) return Promise.resolve(logoImg);
+  return new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(logoImg = i); i.onerror = mal; i.src = '/logo.png'; });
+}
+async function imagenComprobante(texto) {
+  const logo = await cargarLogo();
+  const W = 640, M = 36, FS = 24, LH = 34, LOGO = 240;
+  const fuente = (neg) => `${neg ? 'bold ' : ''}${FS}px "DejaVu Sans Mono", ui-monospace, Consolas, monospace`;
+  const medir = document.createElement('canvas').getContext('2d');
+  // Prepara renglones: quita el nombre del negocio (ya va en el logo) y los * de negritas
+  const crudas = texto.split('\n');
+  crudas[0] = crudas[0].includes(' · ') ? crudas[0].split(' · ').slice(1).join(' · ') : crudas[0];
+  const filas = [];
+  crudas.forEach((t, n) => {
+    const neg = /\*/.test(t); const limpio = t.replace(/\*/g, '');
+    medir.font = fuente(neg);
+    let linea = '';
+    for (const palabra of limpio.split(' ')) {
+      const prueba = linea ? linea + ' ' + palabra : palabra;
+      if (medir.measureText(prueba).width > W - 2 * M && linea) { filas.push({ t: linea, neg, centro: n < 2 }); linea = '   ' + palabra; }
+      else linea = prueba;
+    }
+    filas.push({ t: linea, neg, centro: n < 2 });
+  });
+  const H = M + LOGO + 20 + filas.length * LH + M;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
+  g.drawImage(logo, (W - LOGO) / 2, M, LOGO, LOGO);
+  let y = M + LOGO + 20 + FS;
+  g.fillStyle = '#222';
+  for (const f of filas) {
+    g.font = fuente(f.neg);
+    if (f.t.startsWith('= ') || f.t.startsWith('*= ')) { g.fillStyle = '#7a1f1f'; }
+    g.textAlign = f.centro ? 'center' : 'left';
+    g.fillText(f.t, f.centro ? W / 2 : M, y);
+    g.fillStyle = '#222';
+    y += LH;
+  }
+  return new Promise((ok) => cv.toBlob(ok, 'image/png'));
+}
+async function copiarImagen(texto) {
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': imagenComprobante(texto) })]);
+    aviso('Imagen copiada. Pégala en WhatsApp con Ctrl + V');
+  } catch (e) {
+    // Si el navegador no deja copiar imágenes, se descarga el archivo
+    const blob = await imagenComprobante(texto);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'comprobante.png'; a.click();
+    aviso('No se pudo copiar; se descargó la imagen para que la adjuntes');
+  }
 }
 function textoNota(v) {
   const L = [];
@@ -442,7 +498,7 @@ function mostrarVenta(v, { recienHecha = false, cambio = null, alCambiar } = {})
     <div class="fila fin no-imprimir" style="margin-top:16px">
       ${!recienHecha && !v.cancelada && v.tipo !== 'adeudo' ? '<button class="peligro solo-enc" data-cancelar>Cancelar venta</button>' : ''}
       ${v.cliente_id ? `<a class="btn" href="#/cliente/${v.cliente_id}" data-x2>Ver cliente</a>` : ''}
-      ${botonesWhats(v.cliente_tel)}
+      ${botonesWhats()}
       <button data-imprimir>🖨️ Imprimir nota</button>
       <button class="prim" data-x>Listo</button>
     </div>`);
@@ -546,7 +602,7 @@ function mostrarAbono(c, m, recien = false) {
       ${m.cancelado ? '<br><b>*** CANCELADO ***</b>' : ''}
       <hr><div style="text-align:center">¡Gracias por su pago!</div></div>
     <div class="fila fin no-imprimir" style="margin-top:16px">
-      ${botonesWhats(c.telefono)}
+      ${botonesWhats()}
       <button data-imprimir>🖨️ Imprimir</button>
       <button class="prim" data-x>Listo</button>
     </div>`);
@@ -604,7 +660,7 @@ rutas.cliente = async (id) => {
       <button id="adeudo" class="solo-enc">📒 Agregar saldo del cuaderno</button>
       <button id="editar">✏️ Editar datos</button>
       <button id="imprimir">🖨️ Estado de cuenta</button>
-      ${botonesWhats(c.telefono)}
+      ${botonesWhats()}
       ${c.saldo <= 0 ? '<button class="peligro solo-enc" id="baja">Dar de baja</button>' : ''}
     </div>
     <div class="panel">
